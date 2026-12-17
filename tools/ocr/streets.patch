@@ -1,0 +1,95 @@
+--- waze_banner.hpp
++++ waze_banner.hpp
+@@ -15,2 +15,3 @@
+ #include "waze_font_data.hpp"
++#include "latin.hpp"
+
+@@ -105,3 +106,3 @@
+                         const char** best_utf8,
+-                        bool digits_only) {
++                        bool digits_only, bool two_dots = false) {
+     int gw = x1 - x0 + 1;
+@@ -200,2 +201,4 @@
+         }
++        // A two-dot accent distinguishes a diaeresis from a macron or tilde.
++        if (tmpls == kStreetTemplates && two_dots != european::diaeresis(gt.utf8)) continue;
+         float dot = 0.0f;
+@@ -261,23 +264,26 @@
+     bool prev_lower = false;
++    bool prev_upper = false;
+     for (size_t i = 0; i < s.size(); ) {
+-        unsigned char c = (unsigned char)s[i];
+-        if (c < 0x80) {
+-            if (c == 'I' && prev_lower) {
+-                s[i] = 'l';
+-                prev_lower = true;
+-            } else {
+-                prev_lower = (c >= 'a' && c <= 'z');
+-            }
+-            ++i;
+-        } else if ((c == 0xC4 || c == 0xC5) && i + 1 < s.size()) {
+-            // UTF-8 Latin Extended-A lowercase Serbian diacritics: č(C4 8D) ć(C4 87) đ(C4 91) š(C5 A1) ž(C5 BE)
+-            unsigned char c1 = (unsigned char)s[i + 1];
+-            prev_lower = (c == 0xC4 && (c1 == 0x8D || c1 == 0x87 || c1 == 0x91)) ||
+-                         (c == 0xC5 && (c1 == 0xA1 || c1 == 0xBE));
+-            i += 2;
+-        } else {
+-            prev_lower = false;
+-            ++i;
+-            while (i < s.size() && (((unsigned char)s[i] & 0xC0) == 0x80)) ++i;
+-        }
++        unsigned cp = european::next(s, i);
++        // A downsampled lowercase i can match capital dotted I. Keep word-initial İ.
++        if (cp == 0x130 && (prev_lower || prev_upper) && i < s.size()) {
++            size_t j = i;
++            if (european::lower(european::next(s, j))) {
++                s.erase(i - 1, 1);
++                --i;
++                s[i - 1] = 'i';
++                cp = 'i';
++            }
++        }
++        if (cp == 'I') {
++            size_t j = i;
++            // Handle double l in title case, preserving IJ and all-caps numerals.
++            if (j < s.size() && s[j] == 'I') ++j;
++            if (prev_lower || (prev_upper && j < s.size() && european::lower(european::next(s, j)))) {
++                s[i - 1] = 'l';
++                cp = 'l';
++            }
++        }
++        prev_lower = european::lower(cp);
++        prev_upper = european::upper(cp);
+     }
+@@ -417,3 +423,6 @@
+     int space_gap = (int)(cap_h * 0.30f);
+-    if (space_gap < 6) space_gap = 6;
++    if (is_street) {
++        space_gap = (int)(cap_h * 0.36f);
++        if (space_gap < 8) space_gap = 8;
++    } else if (space_gap < 6) space_gap = 6;
+
+@@ -426,2 +435,11 @@
+
++        int dots = 0;
++        if (is_street && gh >= 12) {
++            for (size_t j = 0; j < ccs.size(); ++j) {
++                const Box& part = ccs[j];
++                if (part.x0 >= b.x0 && part.x1 <= b.x1 && part.y0 >= b.y0 &&
++                    part.y1 - b.y0 < gh / 3 && part.x1 - part.x0 < gw / 2)
++                    ++dots;
++            }
++        }
+         const char* ch = "?";
+@@ -429,3 +447,3 @@
+                               cap_top, baseline, cap_h,
+-                              tmpls, tmpl_count, &ch, false);
++                              tmpls, tmpl_count, &ch, false, dots == 2);
+         if (sc > 0.20f) {
+@@ -1363,3 +1381,5 @@
+         drw = dx1 - dx0;
+-        content_left = scan_x0 + r0 - scaleX(16, f.width);
++        // The first ink of a right arrow may begin well inside the text margin.
++        // Leave space for the first letter's strokes, still bounded by the card.
++        content_left = scan_x0 + r0 - scaleX(26, f.width);
+         int min_str_left = card_left + scaleX(4, f.width);

@@ -18,16 +18,15 @@ an unresponsive unit or loss of access.
 1. Use a current Windows 10/11 system with [WSL and Ubuntu](https://learn.microsoft.com/windows/wsl/install)
    as the default distribution. On a PC without WSL, run `wsl --install -d Ubuntu` in an elevated PowerShell,
    restart if prompted and complete Ubuntu account setup. Run `wsl -l -v` to check the default. The launcher
-   uses WSL's OpenSSH and Unix tools. If missing, install `openssh-client curl coreutils diffutils` in Ubuntu.
+   uses WSL's OpenSSH and Unix tools. If missing, install `openssh-client coreutils diffutils` in Ubuntu.
 2. Extract this branch's entire ZIP into a private, writable local folder outside cloud sync. Open PowerShell
    in the folder containing [waze-6wa.cmd](../waze-6wa.cmd). Retain this folder, including its **BACKUP** directory,
    through verification. Use one car per folder. Never upload CHECK files, backups, logs or credentials.
-3. With Internet access and before connecting to the car, run `.\waze-6wa.cmd prepare`. This checks dependencies
-   and downloads only the [standalone reader](https://github.com/ftojke/BMW-iDrive6-CarPlay-HUD/blob/7c97af07140ea46ffa0be0f53171f42c56816b7f/build/cphud-waze)
-   from [ftojke's project](https://github.com/ftojke/BMW-iDrive6-CarPlay-HUD/tree/7c97af07140ea46ffa0be0f53171f42c56816b7f)
-   under its license. Only proceed if you trust this screen reader. Do not install that project's other components.
-   The launcher verifies SHA-256 before accepting the file and before use. The expected digest is
-   `3a911823a94bcc9b5cbf3cd32e79535c9d77279168cf81087bd96ba56560e878`.
+3. Run `.\waze-6wa.cmd prepare`. This offline command checks dependencies and verifies the bundled
+   [European street reader](../tools/ocr/cphud-waze-eu). The launcher ignores any old `cphud-waze` in the
+   repository root. It checks SHA-256 again immediately before upload. A mismatch stops the test.
+   Only proceed if you trust this screen reader. Do not install the other project's hooks or menu.
+   When upgrading, first finish any previous trial and verify its rollback with its original folder.
 
 On Linux the same commands work with `sh tools/waze_6wa.sh` in place of `.\waze-6wa.cmd`. Do not run
 multiple operations at once. Run each step separately and stop on errors.
@@ -74,12 +73,15 @@ trial directories, link and session markers. It cannot certify running processes
 
 ## Road names
 
-The trial accepts validated UTF-8. The 6WA text path sends up to 32 BMP characters as UTF-16BE. Simulated
-messages preserve common Chinese characters and German letters such as ÄÖÜäöüß. The cluster needs actual
-font coverage. The pinned Waze [OCR templates](https://github.com/ftojke/BMW-iDrive6-CarPlay-HUD/blob/7c97af07140ea46ffa0be0f53171f42c56816b7f/src/waze_font_data.hpp)
-cover basic Latin, digits, some punctuation and ČĆĐŠŽčćđšž. They lack Chinese and German-specific glyphs.
-A street can be empty or wrong even when direction and distance are correct. A native CarPlay text source
-skips this OCR limitation. Report only anonymized results and firmware versions.
+This branch includes its own ARMv7 screen reader, derived from [ftojke's reader](https://github.com/ftojke/BMW-iDrive6-CarPlay-HUD/tree/7c97af07140ea46ffa0be0f53171f42c56816b7f).
+It recognizes 247 street characters, including German umlauts and ß, French and Dutch accents, Portuguese
+tildes, Nordic letters and many Central and Eastern European Latin letters. See the [alphabet and build
+instructions](../tools/ocr/README.md). The distance and icon templates are unchanged.
+
+The 6WA path sends validated UTF-8 as UTF-16BE, up to 32 BMP characters. Actual font coverage depends on
+the cluster. Character coverage does not guarantee a correct name. Adjacent letters may touch, an accent can
+disappear and I/l can be ambiguous. A street may be empty or wrong even with the right arrow and distance.
+This trial targets Latin-script names. Report only anonymized results and firmware versions.
 
 ## Scope and host checks
 
@@ -90,11 +92,11 @@ Waze detection. Only metric distances and a subset of maneuvers for right-hand t
 directions are dropped. A record older than 2.2 seconds is rejected. This measures time since the last write.
 The external tracker can retain an earlier observation for several seconds and refresh the timestamp.
 
-On Linux, use the linked companion source revision, Python 3, Pillow, DejaVu Sans Bold, g++ and clang++.
+On Linux, generate the extended reader sources per the build instructions above. Use Python 3, Pillow, DejaVu Sans Bold, g++ and clang++.
 Run from this repository root. Without CPA_WAZE_SRC the optional OCR replay is skipped.
 
 ```sh
-CPA_WAZE_SRC=/absolute/path/to/BMW-iDrive6-CarPlay-HUD/src python3 -m unittest discover -s tests -p 'test_waze*.py'
+CPA_WAZE_SRC="$PWD/out/ocr" python3 -m unittest discover -s tests -p 'test_waze*.py'
 python3 -m unittest discover -s tests -p test_hud_6wb_path.py -k waze
 ```
 

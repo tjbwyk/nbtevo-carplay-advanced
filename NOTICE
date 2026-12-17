@@ -18,6 +18,13 @@ Separately licensed parts
   src/probe.cpp use it.
   Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 
+* tools/ocr/streets.patch and the standalone tools/ocr/cphud-waze-eu reader adapt the Waze reader from
+  https://github.com/ftojke/BMW-iDrive6-CarPlay-HUD at 7c97af07140ea46ffa0be0f53171f42c56816b7f.
+  PolyForm Noncommercial 1.0.0 (see LICENSE and https://polyformproject.org/licenses/noncommercial/1.0.0/).
+  Required Notice: Copyright (c) 2026 ftojke - BMW-iDrive6-CarPlay-HUD (https://github.com/ftojke/BMW-iDrive6-CarPlay-HUD)
+  Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
+  The European street templates use rendered Inter Bold and DejaVu Sans Bold. See tools/ocr/FONT-NOTICES.txt.
+
 Not included, not affiliated
 ----------------------------
 * This project is not affiliated with, endorsed by or sponsored by BMW AG, Apple, Harman or any other company named here. BMW, MINI,

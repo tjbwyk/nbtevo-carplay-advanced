@@ -15,6 +15,9 @@ class Trial(Base, unittest.TestCase):
         d.mkdir()
         for name in ('waze_6wa_host.sh', 'waze_6wa.sh', 'waze_6wa_test.sh'):
             shutil.copyfile(HERE / 'tools' / name, d / name)
+        self.reader = d / 'ocr' / 'cphud-waze-eu'
+        self.reader.parent.mkdir()
+        shutil.copyfile(HERE / 'tools' / 'ocr' / self.reader.name, self.reader)
         sig = bytes.fromhex('711c09e308009015003090e50c3093e533ff2fe1000050e30150a013')
         self.p['HMI_BIN'].write_bytes(elf(b'iDrive 6 HMI ' + sig, etype=2))
         self.stock = self.p['MMIPOD'].read_bytes()
@@ -40,11 +43,15 @@ else exec /bin/rm "$@"; fi''')
         self.assertFalse(self.p['MMIPOD'].is_symlink())
         self.assertEqual(self.p['MMIPOD'].read_bytes(), self.stock)
 
-    def test_prepare_untrusted_download(self):
-        self.stub('curl', 'while [ "$1" != -o ]; do shift; done; echo invalid > "$2"')
-        self.op('prepare', False)
-        self.assertFalse((self.root / 'cphud-waze').exists())
-        self.assertFalse(list(self.root.glob('reader.??????')))
+    def test_prepare_ignores_legacy_reader(self):
+        old = self.root / 'cphud-waze'
+        old.write_bytes(b'old reader')
+        self.assertIn('European Waze reader verified', self.op('prepare'))
+        self.assertEqual(old.read_bytes(), b'old reader')
+        self.reader.write_bytes(b'tampered')
+        self.assertIn('checksum', self.op('prepare', False))
+        self.reader.unlink()
+        self.assertIn('Missing', self.op('prepare', False))
         self.assertFalse(self.calls())
 
     def test_verify_detects_boot_change(self):
@@ -93,7 +100,8 @@ else exec /bin/rm "$@"; fi''')
                           .replace('/var/opt/aa-cp', str(self.root / 'aa-cp'))
                           .replace('/var/opt/hmi/data/rw/carplaymenu', str(self.p['SETTINGS']))
                           .replace('left=90', 'left=1'))
-        fake = self.root / 'cphud-waze'
+        fake = self.reader
+        original_sha = hashlib.sha256(fake.read_bytes()).hexdigest()
         fake.write_text(f"""#!/bin/sh
 cd {shmem} || exit 1
 trap 'rm -f cphud_waze.pid; exit 0' TERM
@@ -102,7 +110,7 @@ echo yes > cphud_waze.state
 while :; do sleep 0.1; done
 """)
         host = self.root / 'tools/waze_6wa_host.sh'
-        host.write_text(host.read_text().replace('3a911823a94bcc9b5cbf3cd32e79535c9d77279168cf81087bd96ba56560e878',
+        host.write_text(host.read_text().replace(original_sha,
                                                  hashlib.sha256(fake.read_bytes()).hexdigest()))
         self.assertIn('State file observed', self.op('test'))
         self.assertFalse(any(shmem.iterdir()))
@@ -142,7 +150,7 @@ while :; do sleep 0.1; done
 
     def test_after_power_cycle_and_invalid_reader(self):
         self.op('install')
-        (self.root / 'cphud-waze').write_bytes(b'wrong binary')
+        self.reader.write_bytes(b'wrong binary')
         self.assertIn('checksum', self.op('test', False))
         self.p['MMIPOD'].unlink()
         self.p['MMIPOD'].with_suffix('.stock').rename(self.p['MMIPOD'])

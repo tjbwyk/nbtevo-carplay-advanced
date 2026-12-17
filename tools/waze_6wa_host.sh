@@ -44,11 +44,17 @@ trial_active() {
     trial_compare "$PLUGIN/libcpprobe.so" "$SRC/libcpprobe.so"
 }
 
+# Both prepare and the pre-upload check select only the bundled European build.
+trial_reader() {
+    reader=$HERE/tools/ocr/cphud-waze-eu
+    [ -f "$reader" ] && [ ! -L "$reader" ] || die 'Missing European OCR reader. Extract the full branch ZIP.'
+    hash=$($SHA256 < "$reader") || die 'Cannot read European OCR reader.'
+    [ "${hash%% *}" = e300eb5bf2bf5f0c598351f1c18413b9fd79e99c9281b5d7c74c8566b227e603 ] ||
+        die 'Wrong European OCR reader checksum. Nothing launched.'
+}
+
 trial_run() {
-    reader=$HERE/cphud-waze
-    hash=$($SHA256 < "$reader") || die 'Missing cphud-waze. See docs/WAZE_6WA.md.'
-    [ "${hash%% *}" = 3a911823a94bcc9b5cbf3cd32e79535c9d77279168cf81087bd96ba56560e878 ] ||
-        die 'Wrong cphud-waze checksum. Nothing launched.'
+    trial_reader
     trial_active
     session=$STAGE-waze
     omap "/bin/ksh -c 'umask 077; mkdir $session'" </dev/null || die 'Cannot reserve a fresh temporary directory.'

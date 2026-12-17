@@ -10,20 +10,15 @@ confirm() {
 }
 case "${1:-}" in
     prepare)
-        for t in ssh cmp mktemp od tr wc tee sed sha256sum curl; do
+        for t in ssh cmp mktemp od tr wc tee sed sha256sum; do
             command -v "$t" >/dev/null 2>&1 || { echo "Missing WSL dependency: $t"; exit 1; }
         done
-        expected=3a911823a94bcc9b5cbf3cd32e79535c9d77279168cf81087bd96ba56560e878
-        if [ ! -e cphud-waze ] && [ ! -L cphud-waze ]; then
-            tmp=$(mktemp ./reader.XXXXXX)
-            trap 'rm -f "$tmp"' 0
-            curl -fsSL --proto '=https' --proto-redir '=https' --max-time 60 -o "$tmp" \
-                https://raw.githubusercontent.com/ftojke/BMW-iDrive6-CarPlay-HUD/7c97af07140ea46ffa0be0f53171f42c56816b7f/build/cphud-waze
-            echo "$expected  $tmp" | sha256sum -c -
-            mv -n "$tmp" cphud-waze
-        fi
-        [ -f cphud-waze ] && [ ! -L cphud-waze ] || exit 1
-        echo "$expected  cphud-waze" | sha256sum -c - ;;
+        HERE=$PWD
+        SHA256=sha256sum
+        die() { echo "$*" >&2; exit 1; }
+        . "$HERE/tools/waze_6wa_host.sh"
+        trial_reader
+        echo 'European Waze reader verified (247 street characters).' ;;
     check) run check ;;
     plan) run install --trial-6wa --dry-run ;;
     install)

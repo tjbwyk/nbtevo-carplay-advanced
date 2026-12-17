@@ -33,7 +33,7 @@ int main(int argc, char **argv) {
 '''
 
 
-def make_frame(dash, left, width, font):
+def make_frame(dash, left, width, font, road="Teststraat", street_font=None, size=32):
     from PIL import Image, ImageDraw, ImageFont
     frame = Image.new("RGB", (1440, 540), (60, 110, 150))
     draw = ImageDraw.Draw(frame)
@@ -46,7 +46,7 @@ def make_frame(dash, left, width, font):
     draw.line(coords([(26, 74), (26, 36), (60, 36)]), fill="white", width=7)
     draw.polygon(coords([(68, 36), (52, 25), (52, 47)]), fill="white")
     draw.text((x + 120, y + 88), "250 m", fill="white", font=ImageFont.truetype(font, 61), anchor="ls")
-    draw.text((x + 25, y + 136), "Teststraat", fill="white", font=ImageFont.truetype(font, 32), anchor="ls")
+    draw.text((x + 25, y + 136), road, fill="white", font=ImageFont.truetype(street_font or font, size), anchor="ls")
     return frame.resize((width, width * 3 // 8))
 
 
@@ -82,4 +82,16 @@ class Replay(unittest.TestCase):
                         calls = host.calls(lines)
                         self.assertTrue(any(i == 0 and code == 0x21d for _, i, code, _ in calls))
                         self.assertTrue(any(i == 0 and code == 0x204 and data == bytes([0, 1, 0]) for _, i, code, data in calls))
+        # Exercise the staged European reader through the same tracker, writer and MOST path.
+        if (src / 'latin.hpp').is_file():
+            for width in (1280, 1440):
+                for dash in (False, True):
+                    for road in ('Müllerstraße', 'Königstraße', 'Café', 'België', 'Zürich', 'Große Allee',
+                                 'São', 'Málaga', 'Łódź', 'Česká', 'A12', 'IJsselmeer'):
+                        with self.subTest(width=width, dashboard=dash, road=road):
+                            left = road != 'Łódź'  # Right arrow used to crop the first stroke of Ł.
+                            lines = run(make_frame(dash, left, width, font, road))
+                            expected = '1 -90' if left else '2 90'
+                            self.assertEqual(host.line(lines, 'TURN'), [f'TURN ocr {expected} 250 m'])
+                            self.assertIn(bytes([0, 2, 0]) + road.encode('utf-16-be') + bytes(2), host.texts(lines))
         self.assertFalse(host.line(run(Image.new("RGB", (1280, 480))), 'TURN'))
