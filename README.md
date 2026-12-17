@@ -13,7 +13,7 @@ it touches.
 
 ## What it does
 
-> **Fork experiment** — [Parked Waze trial for a BMW 6WA cluster without a HUD](docs/WAZE_6WA.md). Disabled by default and awaiting vehicle testing.
+> **Fork experiment** — [Parked Waze trial for a BMW 6WA cluster without a HUD](docs/WAZE_6WA.md). Use the Windows (WSL) launcher for the parked trial. The regular installer below changes startup.
 
 ### On iDrive 5: the CarPlay Advanced Settings menu
 

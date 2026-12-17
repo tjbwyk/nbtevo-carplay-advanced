@@ -30,7 +30,7 @@ VERSION=1.5.3
 REMOTE_NODE=/net/hu-omap
 STAGE=/fs/sda1/opt/carplay-advanced-upload            # upload folder on hu-omap (runs from a computer), removed afterwards
 SSH_HOST=root@169.254.199.99                          # the head unit over ENET (sshd on hu-jacinto)
-SSH_PASSWORD='ts&SK412'                               # root login of the head unit; empty = ssh asks for it
+SSH_PASSWORD=''                                       # OpenSSH uses the operator's key or interactive prompt
 FS_ROOT=/fs/sda0
 HMI_VERSION_FILE=/opt/hmi/ID5/data/ro/version.txt
 HMI_BIN=/opt/hmi/bin/zipped/HmiMain3D                 # what the HMI runs (LZO-packed; read through ziploader it is the plain ELF)
@@ -374,6 +374,7 @@ hmi_scan() {
 }
 
 ACTION=
+TRIAL=0
 PROBE_STEP=                                          # hud-probe's visual check, one test picture: <picture>:draw|clear (internal)
 PAYLOAD=
 HOST_SET=0
@@ -477,6 +478,8 @@ Usage: sh carplay-advanced.sh install|uninstall|status|restart|check|hud-probe [
   --full                Install the full plugin (menu, HMI patches, fullscreen, knob/touchpad, HUD). Default on iDrive 5.
   --hud                 Install turn-by-turn directions (from the next CarPlay connection, no reboot) and the HUD-only menu
                         (after a restart, on cars coded for apps); no HMI patch. Default on iDrive 6.
+  --trial-6wa           Parked iDrive 6 MOST trial, no boot hook or menu. See docs/WAZE_6WA.md.
+  --trial-test          With status, run the parked Waze helper for an existing trial.
   --payload <folder>    On the head unit: the folder with the plugin files (a computer uploads plugin/ itself)
   --hmi <software>      On the head unit: the supported iDrive 5 software the computer found by hash (full mode only)
   --kind id5|id6        On the head unit: the HMI generation the computer detected
@@ -535,6 +538,8 @@ parse_args() {
             shift ;;
         --full) MODE_REQ=full ;;                # force the full plugin (menu + everything the build supports)
         --hud)  MODE_REQ=hud ;;                 # force turn-by-turn HUD route guidance only
+        --trial-6wa) TRIAL=1 ;;
+        --trial-test) TRIAL=2 ;;
         --dry-run) DRY_RUN=1 ;;
         --yes|-y) ASSUME_YES=1 ;;
         --restart-hmi) RESTART=1 ;;
@@ -552,6 +557,14 @@ parse_args() {
 # The older QNX shell treats an empty "$@" as unset under set -u.
 [ "$#" -gt 0 ] || { usage; exit 1; }
 parse_args "$@"
+if [ "$TRIAL" != 0 ]; then
+    case "$TRIAL:$ACTION:$RESTART:$KEEP_CONFIG" in
+        1:install:0:0|1:uninstall:0:0|1:status:0:0|2:status:0:0) ;;
+        *) die 'Trial supports install, uninstall and status only, without restart or keep-config.' ;;
+    esac
+    [ "$TRIAL" != 2 ] || [ "$DRY_RUN" = 0 ] || die 'No dry run for the screen reader.'
+    MODE=hud; MODE_REQ=hud; CLUSTER_FORCE=most
+fi
 [ -n "$ACTION" ] || { usage; exit 1; }
 [ "$ACTION" != check ] || [ "$(uname -s)" != QNX ] || die 'check runs from a computer: it reads the HMI over SSH and hashes and scans it there.'
 [ "$KEEP_CONFIG" -eq 0 ] || [ "$ACTION" = uninstall ] || die '--keep-config requires uninstall.'
@@ -725,6 +738,10 @@ EOF
     # switches folder (bin/) or the kept originals, which are copied whole. manifest.txt says what was found where.
     pre_backup() {
         PRE=$LOCAL_BACKUPS/$(date +%Y%m%d-%H%M%S)-$ACTION-before
+        if [ "$TRIAL" = 1 ]; then
+            PRE=$LOCAL_BACKUPS/$(date +%Y%m%d-%H%M%S)-$$-$ACTION-before
+            mkdir -p "$LOCAL_BACKUPS" && mkdir "$PRE" || return 1
+        fi
         mkdir -p "$PRE/system" || return 1
         : > "$PRE/manifest.txt" || return 1
         n_pre=0
@@ -1057,7 +1074,7 @@ Car and cluster: (e.g. BMW F30 2016, 6WA / 6WB / KOMBI as the installer found it
 Result: (what the cluster / HUD shows: arrow, distance, street, lanes)"
         say "  $ISSUES_URL?title=$(urlencode "$title")&body=$(urlencode "$body")"
     }
-    if [ "$ACTION" = install ] || [ "$ACTION" = status ] || [ "$ACTION" = check ]; then
+    if [ "$ACTION" = install ] || { [ "$ACTION" = status ] && [ "$TRIAL" = 0 ]; } || [ "$ACTION" = check ]; then
         step 'Checking the head unit software (reads HmiMain3D, about 60 MB)'
         hmi_path=$HMI_BIN
         omap "/bin/ksh -c '[ -f $HMI_BIN ]'" < /dev/null || hmi_path=$HMI_BIN_PLAIN
@@ -1138,6 +1155,8 @@ Result: (what the cluster / HUD shows: arrow, distance, street, lanes)"
             say 'Note: on iDrive 6 the menu appears only if the car is coded for apps (CarPlay fullscreen variant 0x9c71); the full'
             say "plugin's HMI patches apply only to builds it knows, so here it adds the menu and the HUD and leaves fullscreen/tilts/touchpad to the HMI."
             hud_build_note
+        elif [ "$TRIAL" = 1 ]; then
+            say '6WA trial for this boot only. No HMI menu, no restart and no startup changes.'
         else
             say 'Turn-by-turn directions and the HUD-only menu, no HMI patch. The directions apply on the next CarPlay connection (no'
             say 'reboot); the HUD-only menu shows after a restart, where the car is coded for apps (A4A).'
@@ -1145,10 +1164,17 @@ Result: (what the cluster / HUD shows: arrow, distance, street, lanes)"
         fi
     fi
 
+    if [ "$TRIAL" != 0 ]; then
+        . "$HERE/tools/waze_6wa_host.sh"
+        trial_before
+    fi
+
     # -------- the plan, confirmed: on a terminal, nothing is uploaded or changed before a yes (--yes, a dry run or no terminal: no question)
     if [ "$ACTION" = install ] && [ "$DRY_RUN" -eq 0 ] && [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ] && [ -r /dev/tty ]; then
         step 'Ready to install'
-        if [ "$MODE" = full ]; then
+        if [ "$TRIAL" = 1 ]; then
+            row 'What' 'parked 6WA trial only, no menu, boot changes or automatic restart'
+        elif [ "$MODE" = full ]; then
             row 'What' 'the full plugin: menu, HMI patches, full-screen CarPlay, knob and touchpad, HUD directions'
         else
             row 'What' 'turn-by-turn directions (route guidance in mm-ipod) and the HUD-only menu: no HMI patch'
@@ -1168,11 +1194,19 @@ Result: (what the cluster / HUD shows: arrow, distance, street, lanes)"
         ok "Copied to BACKUP/${PRE##*/} ($n_pre files; manifest.txt lists them)."
     fi
 
+    if [ "$TRIAL" = 1 ] && [ "$ACTION" = install ] && [ "$DRY_RUN" = 0 ]; then trial_seal; fi
+
     # -------- upload, run on hu-omap, fetch the backup
     [ "$ACTION" != install ] || step 'Uploading the plugin'
-    omap "/bin/ksh -c 'rm -rf $STAGE; mkdir -p $STAGE/CarPlayMenu'" < /dev/null || die "Cannot create $STAGE on hu-omap."
+    if [ "$TRIAL" = 1 ]; then
+        STAGE=$STAGE-${WORK##*/}
+        omap "/bin/ksh -c 'umask 077; mkdir $STAGE && mkdir $STAGE/CarPlayMenu'" </dev/null || die 'Cannot reserve trial staging area.'
+    else
+        omap "/bin/ksh -c 'rm -rf $STAGE; mkdir -p $STAGE/CarPlayMenu'" < /dev/null || die "Cannot create $STAGE on hu-omap."
+    fi
     send "$0" "$STAGE/carplay-advanced.sh"
     args=$ACTION
+    [ "$TRIAL" = 0 ] || args="$args --trial-6wa"
     if [ "$ACTION" = install ]; then
         for item in $FILES; do send "$SRC/$item" "$STAGE/CarPlayMenu/$item"; done
         [ "$SOFTWARE" != scanned ] || send "$WORK/build.tab" "$STAGE/CarPlayMenu/build.tab"
@@ -1223,7 +1257,14 @@ Result: (what the cluster / HUD shows: arrow, distance, street, lanes)"
             [ "$RESTART" -eq 0 ] || { note 'Restart skipped because of that; run "restart" when you are ready.'; RESTART=0; }
         fi
     elif [ "$rc" -ne 0 ]; then
+        [ "$TRIAL" = 0 ] || die 'Trial interrupted. Check status and backups before retrying. Do not assume rollback succeeded.'
         die "The head unit reported a failure (exit $rc); nothing is half-done: its backups stay in $BACKUPS there."
+    fi
+
+    if [ "$TRIAL" = 1 ]; then
+        [ "$DRY_RUN" = 0 ] || exit "$rc"
+        trial_after
+        exit 0
     fi
 
     # -------- summary: what is on the head unit now, and the restart it needs
@@ -1688,6 +1729,32 @@ if [ "$ACTION" = install ]; then
     validate_payload
 fi
 
+# Trial mode is for an unmodified starting point only. Recheck under the transaction lock.
+trial_guard() {
+    [ "$TRIAL" = 1 ] || return 0
+    trial_pids=$(pids_of mm-ipod) || die 'Cannot check for an active session.'
+    [ -z "$trial_pids" ] || die 'Disconnect CarPlay and wait for the session to end.'
+    [ "$HOOKS" = 0 ] && [ "$(hook_count)" = 0 ] || die 'A boot hook is present.'
+    for f in "$SHMEM/cphud_waze.state" "$SHMEM/cphud_waze.pid" "$SHMEM/cphud_waze.ctl" "$SHMEM/cpa-waze-6wa.enabled"; do
+        if exists "$f"; then die 'End the Waze session first.'; fi
+    done
+    if [ "$ACTION" = install ]; then
+        [ "$KIND" = id6 ] || die 'The 6WA trial requires iDrive 6.'
+        for f in "$PLUGIN" "$SETTINGS" "$NBT_AAD_PLUGIN"; do
+            if exists "$f"; then die "Existing installation or settings at $f. Nothing replaced."; fi
+        done
+        [ -f "$MMIPOD" ] && [ ! -L "$MMIPOD" ] || die 'Expected the original CarPlay driver.'
+    else
+        [ -f "$PLUGIN/trial-6wa" ] && [ ! -L "$PLUGIN/trial-6wa" ] && [ "$(cat "$PLUGIN/trial-6wa")" = v1 ] \
+            && ! exists "$PLUGIN/CarPlayMenu.manifest" || die 'Refusing to remove a non-trial installation.'
+        if [ -L "$MMIPOD" ]; then
+            [ -f "$MMIPOD_WRAP" ] && [ ! -L "$MMIPOD_WRAP" ] || die 'Missing original trial wrapper.'
+            diff "$MMIPOD" "$MMIPOD_WRAP" >/dev/null 2>&1 || die 'Unexpected CarPlay link. Check before recovery.'
+        fi
+    fi
+}
+trial_guard
+
 # ---------------------------------------------------------------------------------------------------------------- the plan
 ORIG=$BACKUPS/originals
 # name:system path of every file the plugin shadows; the original is kept once in $ORIG.
@@ -1780,9 +1847,10 @@ if [ "$ACTION" = install ]; then
         add_need "$MMIPOD"
         say "  build the route-guidance wrapper in $SETTINGS (a copy of mm-ipod + the librghook preload); hud_guidance switch on"
     fi
-    if [ "$HOOK_OLD" -eq 1 ]; then say "  $START_SCREEN: replace the older boot-hook line with the current one"
+    if [ "$TRIAL" = 1 ]; then say '  trial only: leave startup unchanged, no HMI menu, disconnect CarPlay before making changes'
+    elif [ "$HOOK_OLD" -eq 1 ]; then say "  $START_SCREEN: replace the older boot-hook line with the current one"
     elif [ "$HOOKS" -eq 1 ]; then say "  $START_SCREEN: boot hook already present, left as it is"; else say "  $START_SCREEN: add the boot-hook line after the shebang"; fi
-    say '  relink the switched-on system files with the new boot.sh'
+    [ "$TRIAL" = 1 ] || say '  relink the switched-on system files with the new boot.sh'
 else
     if [ -d "$PLUGIN" ]; then say "  remove $PLUGIN (moved to the backup)"; fi
     if [ "$HOOKS" -eq 1 ]; then say "  $START_SCREEN: remove the boot-hook line"; fi
@@ -1838,6 +1906,7 @@ if [ -n "$avail_kb" ]; then
     say "Space on ${BACKUPS%/*}: ${avail_kb} KiB free, about ${need_kb} KiB needed."
     [ "$avail_kb" -ge "$need_kb" ] || die "Not enough free space on ${BACKUPS%/*} for the backups."
 else
+    if [ "$TRIAL" = 1 ] && [ "$ACTION" = install ]; then die 'Trial requires a free space reading.'; fi
     say "Note: free space on ${BACKUPS%/*} could not be read; about ${need_kb} KiB are needed."
 fi
 
@@ -1852,7 +1921,9 @@ copy_verified() {   # copy_verified <from> <to>: copy and compare
     diff "$1" "$2" >/dev/null 2>&1 || die "Copy verification failed: $2"
 }
 relink() {          # the plugin's own boot.sh makes the links its switches need (only replaces links)
-    if [ -f "$PLUGIN/boot.sh" ]; then
+    if [ "$TRIAL" = 1 ]; then
+        [ -L "$MMIPOD" ] || ln -sP "$MMIPOD_WRAP" "$MMIPOD"
+    elif [ -f "$PLUGIN/boot.sh" ]; then
         ksh "$PLUGIN/boot.sh" >/dev/null 2>&1 || say "Warning: $PLUGIN/boot.sh failed; the links are made again at the next boot."
     fi
 }
@@ -1893,11 +1964,15 @@ rollback() {
         mv "$BACKUP/COMMITTED" "$BACKUP/COMMIT_INTERRUPTED" || rollback_failed=1
     fi
     # Inspect completed renames instead of flags: a signal can arrive between a rename and the next assignment.
+    if [ "$TRIAL" = 1 ] && [ "$ACTION" = install ] && [ -L "$MMIPOD" ]; then
+        if diff "$MMIPOD" "$MMIPOD_WRAP" >/dev/null 2>&1; then unshadow "$MMIPOD" || rollback_failed=1
+        else rollback_failed=1; fi
+    fi
     recover_directory "$PLUGIN" "$BACKUP/plugin" "$BACKUP/staged-plugin" "$BACKUP/failed-plugin"
     # id6 stages $SETTINGS too (the route-guidance wrapper); on id5 install it is left in place, so there is no staged copy.
     settings_staged=''; [ "$MODE" = hud ] && [ "$ACTION" = install ] && settings_staged=$BACKUP/staged-settings
     recover_directory "$SETTINGS" "$BACKUP/settings" "$settings_staged" "$BACKUP/failed-settings"
-    restore_start_screen
+    [ "$TRIAL" = 1 ] || restore_start_screen
     if [ "$rollback_failed" -eq 0 ]; then
         echo 'Previous files restored.' > "$BACKUP/ROLLED_BACK" || :
         say 'Previous files restored. Restart the head unit.'
@@ -1935,6 +2010,7 @@ trap 'exit 143' 15
 mkdir "$LOCK" 2>/dev/null || die "Another run or a stale lock exists: $LOCK (check that no other run is active, then remove it)."
 LOCKED=1
 echo "$$" > "$LOCK/pid"
+trial_guard
 
 mkdir -p "$BACKUPS"
 stamp=$(date '+%Y%m%d-%H%M%S')
@@ -2001,6 +2077,10 @@ say 'Backups written and compared.'
 # 2. staging -----------------------------------------------------------------------------------------------------
 if [ "$ACTION" = install ]; then
     mkdir "$BACKUP/staged-plugin"
+    if [ "$TRIAL" = 1 ]; then
+        FILES=libcpprobe.so
+        LIBS=$FILES
+    fi
     for item in $FILES; do
         copy_verified "$PAYLOAD/$item" "$BACKUP/staged-plugin/$item"
         chmod 644 "$BACKUP/staged-plugin/$item"
@@ -2014,7 +2094,10 @@ if [ "$ACTION" = install ]; then
     fi
     chmod 755 "$BACKUP/staged-plugin"
     for item in $LIBS; do chmod 755 "$BACKUP/staged-plugin/$item"; done
-    if [ "$MODE" = hud ]; then
+    if [ "$TRIAL" = 1 ]; then
+        echo v1 > "$BACKUP/staged-plugin/trial-6wa"
+        chmod 755 "$BACKUP/staged-plugin/librghook.so"
+    elif [ "$MODE" = hud ]; then
         # the HUD-only menu under the plugin's names; hud_only: boot.sh skips its bootloop guard (the HMI may never start this menu,
         # on a car not coded for apps, and it patches nothing)
         mv "$BACKUP/staged-plugin/libCarPlayMenu-hud.so" "$BACKUP/staged-plugin/libCarPlayMenu.so" || die 'Cannot stage the HUD-only menu.'
@@ -2072,13 +2155,16 @@ WRAP
             fi
         done
     fi
+    if [ "$TRIAL" = 1 ]; then echo 6wa > "$BACKUP/staged-settings/hud_car"; fi
     chmod 755 "$BACKUP/staged-settings"
     say 'Route-guidance wrapper (mm-ipod + librghook) staged (the turn-by-turn install).'
     [ -z "$kept" ] || say "HUD settings kept from the earlier $SETTINGS:$kept"
 fi
 
 NEW_SS=
-if [ "$ACTION" = install ] && [ "$HOOKS" -eq 0 ]; then
+if [ "$TRIAL" = 1 ]; then
+    say 'Trial leaves start_screen.sh unchanged.'
+elif [ "$ACTION" = install ] && [ "$HOOKS" -eq 0 ]; then
     NEW_SS=$BACKUP/start_screen.sh.new
     first=
     { IFS= read -r first || :; } < "$START_SCREEN"
@@ -2157,6 +2243,12 @@ if [ -n "$NEW_SS" ]; then
     SS_TEMP=
     diff "$NEW_SS" "$START_SCREEN" >/dev/null 2>&1 || die "$START_SCREEN verification failed after the switch."
 fi
+if [ "$TRIAL" = 1 ] && [ "$ACTION" = install ]; then
+    echo most > "$SETTINGS/cluster"
+    [ ! -L "$MMIPOD" ] || die 'CarPlay link changed during installation.'
+    relink
+    [ -L "$MMIPOD" ] && diff "$MMIPOD" "$MMIPOD_WRAP" >/dev/null 2>&1 || die 'Trial link verification failed.'
+fi
 if [ "$ACTION" = uninstall ]; then
     for entry in $SHADOWED; do
         path=${entry#*:}
@@ -2173,7 +2265,7 @@ echo 'File transaction completed.' > "$BACKUP/COMMITTED"
 ACTIVE=0
 
 # 4. after the commit ---------------------------------------------------------------------------------------------
-if [ "$ACTION" = install ]; then
+if [ "$ACTION" = install ] && [ "$TRIAL" = 0 ]; then
     relink
     say 'Links for the switched-on options made with the new boot.sh.'
     { make_dirs "$SETTINGS" && echo "$CLUSTER_KIND" > "$SETTINGS/cluster"; } \
@@ -2181,6 +2273,7 @@ if [ "$ACTION" = install ]; then
 
 fi
 say "SUCCESS: $ACTION completed. Previous files: $BACKUP ; system originals: $ORIG"
+[ "$TRIAL" = 0 ] || exit 0
 if [ "$ACTION" = install ] && [ "$MODE" = hud ]; then
     say 'Turn-by-turn HUD route guidance installed. It loads into mm-ipod, which is started per CarPlay session: reconnect the phone'
     say '(or restart the head unit) to apply. The HUD-only menu (directions, HUD effects, colour) appears in Media/Radio after a restart'

@@ -3,3 +3,6 @@ __pycache__/
 .DS_Store
 BACKUP/
 .idea/
+/cphud-waze
+/CHECK-*.txt
+/reader.??????

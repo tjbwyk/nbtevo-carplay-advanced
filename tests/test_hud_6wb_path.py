@@ -231,6 +231,15 @@ class Hud6wbPath(unittest.TestCase):
             self.assertIn(bytes([0, handle, 0]) + value.encode('utf-16-be') + b'\0\0', self.texts(out))
         self.assertIn((0x204, b'\0\1\0'), [(f, d) for _, _, f, d in calls])
 
+    def test_waze_6wa_road_encoding(self):
+        # Post-OCR IPC, independent of screen recognition and cluster font coverage.
+        self.waze_files(self.state())
+        for road in ('测试路', 'ÄÖÜ äöü ß Straße', 'Café Éë Ĳ', 'ČĆĐŠŽ čćđšž'):
+            with self.subTest(road=road):
+                Path(self.tmp.name, 'cphud_waze.state').write_bytes(self.state(road=road.encode()))
+                out = self.run_h('switches', 'clock 8100', 'waze')
+                self.assertIn(bytes([0, 2, 0]) + road.encode('utf-16-be') + bytes(2), self.texts(out))
+
     def test_waze_6wa_roundabout(self):
         self.waze_files(self.state(22, 0, 1200, b'1,2', exit_no=3))
         self.assertEqual(self.line(self.run_h('switches', 'clock 9000', 'waze'), 'TURN'), ['TURN ocr 30 -90 1,2 km'])
