@@ -26,7 +26,18 @@ int close(int);
 int unlink(const char *);
 int usleep(unsigned) { return 0; }
 }
+// QNX and Darwin encode O_CREAT|O_TRUNC differently from the Linux test host.
+#ifdef __linux__
+#include <fcntl.h>
+static int hostOpen(const char *path, int flags, int mode = 0) {
+  return open(path, flags == 0x301 ? O_WRONLY | O_CREAT | O_TRUNC : flags, mode);
+}
+#define open hostOpen
+#endif
 #include "src/hud.h"
+#ifdef __linux__
+#undef open
+#endif
 using namespace hud;
 static void inject(unsigned char inst, unsigned short src, unsigned short dst, unsigned short fkt, unsigned char op,
                    const unsigned char *d, unsigned n) {

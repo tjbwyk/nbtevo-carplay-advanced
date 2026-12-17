@@ -13,6 +13,7 @@ fake cluster answering the calls:
   * 1.5.2 (issue #54): on a 6WB the polygons go filled only, line width 0; the outlines of up to 1.5.1 only with hud_outline;
     the effect colour Orange (5) is sent as 11 on a 6WB (6 to its HUD at night), and an old White (4) setting counts as Black (9)."""
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -117,6 +118,7 @@ int main() {
   static char cli[0x400];
   g_cli = cli; g_attached = 1; g_registered = 1; g_client = 7; g_self = 0x205e; g_host = 0x0101; g_hostOf[0] = 0x0101;
   g_concave = true;
+  bool wasWaze = false;
   char line[256];
   while (fgets(line, sizeof line, stdin)) {
     line[strcspn(line, "\n")] = 0;
@@ -135,6 +137,16 @@ int main() {
     else if (!strcmp(cmd, "switches")) chooseBox();
     else if (!strcmp(cmd, "fx")) { g_night = (int)a - 1; printf("FX %u NIGHT %d DRAWN %u\n", g_fxColour, g_night, fxColour()); }  // fx 0/1/2: night -1/0/1
     else if (!strcmp(cmd, "hf")) { unsigned char d[3] = { 0, 0x35, 11 }; hudFill(kSetFillColor, d, 3, (u8)a); printf("HF %u NIGHT %d SENT %u\n", a, g_night, d[2]); }  // fill 11 to terminal a
+    else if (!strcmp(cmd, "waze")) {
+      Guide g;
+      bool ok = waze6wa::choose(true, g, wasWaze);
+      if (ok && g.active) {
+        char dn[9], du[8];
+        splitDist(g, dn, du);
+        printf("TURN %s %u %d %s %s\n", wasWaze ? "ocr" : "native", g.type, g.angle, dn, du);
+        drawManeuver(g, dn, du);
+      } else if (!ok && g_shown) drawClear();
+    }
     else if (!strcmp(cmd, "guide")) { Guide g; bool ok = readGuide(g); printf("GUIDE %d FROM %u ROAD %s\n", ok, g.roadFrom, g.road); }
     else if (!strcmp(cmd, "fixed")) { g_mirrorFixed = 1; g_mirror = 0; }   // hud_inst "0"
     else if (!strcmp(cmd, "layout6wb")) { use6wb("switch file hud_layout"); layoutLine(); }
@@ -171,7 +183,7 @@ class Hud6wbPath(unittest.TestCase):
         d = Path(cls.tmp.name)
         (d / 'h.cpp').write_text(HARNESS)
         cls.exe = d / 'h'
-        subprocess.run(['clang++', '-std=c++11', '-w', '-DHUD_FAKE_CLOCK', '-DHUD_SWITCHES="%s/"' % d, '-DHUD_PPS="%s/routeguidance"' % d, '-I', str(ROOT),
+        subprocess.run(['clang++', '-std=c++11', '-w', '-DHUD_FAKE_CLOCK', '-DHUD_WAZE_DIR="%s/"' % d, '-DHUD_SWITCHES="%s/"' % d, '-DHUD_PPS="%s/routeguidance"' % d, '-I', str(ROOT),
                         '-I', str(ROOT / 'src'), '-o', str(cls.exe), str(d / 'h.cpp')], check=True)
 
     @classmethod
@@ -196,6 +208,72 @@ class Hud6wbPath(unittest.TestCase):
     @staticmethod
     def line(out, head):
         return [l for l in out if l.startswith(head)]
+
+    def waze_files(self, record, car='6wa', gate='1', native=None):
+        for name, value in [('cphud_waze.state', record), ('hud_car', car), ('cpa-waze-6wa.enabled', gate), ('routeguidance', native)]:
+            p = Path(self.tmp.name, name)
+            if value is not None:
+                p.write_bytes(value if isinstance(value, bytes) else value.encode())
+                self.addCleanup(p.unlink)
+
+    @staticmethod
+    def state(direction=7, unit=3, metres=250, digits=b'250', road=b'Example', exit_no=0, ts=8000, valid=1):
+        return struct.pack('<IHHq6i16s128s', 0x57415a45, 1, 0, ts, valid, direction, exit_no, direction == 10, unit, metres, digits, road)
+
+    def test_waze_6wa_draws_and_clears(self):
+        self.waze_files(self.state(direction=29, road='A2 • Test'.encode()))
+        out = self.run_h('switches', 'clock 8100', 'waze', 'clock 10201', 'waze')
+        self.assertEqual(self.line(out, 'TURN'), ['TURN ocr 23 45 250 m'])
+        calls = self.calls(out)
+        self.assertEqual({i for _, i, _, _ in calls}, {0})
+        self.assertTrue(any(f == 0x21d and d[:2] == b'\0\5' for _, _, f, d in calls))
+        for handle, value in [(2, 'A2 • Test'), (3, '250'), (4, 'm')]:
+            self.assertIn(bytes([0, handle, 0]) + value.encode('utf-16-be') + b'\0\0', self.texts(out))
+        self.assertIn((0x204, b'\0\1\0'), [(f, d) for _, _, f, d in calls])
+
+    def test_waze_6wa_roundabout(self):
+        self.waze_files(self.state(22, 0, 1200, b'1,2', exit_no=3))
+        self.assertEqual(self.line(self.run_h('switches', 'clock 9000', 'waze'), 'TURN'), ['TURN ocr 30 -90 1,2 km'])
+
+    def test_waze_6wa_native_priority(self):
+        self.waze_files(self.state(), native='route_state:n:1\nmaneuver_index:n:4\nmaneuver_type:n:1\ndist_to_maneuver:n:150\n')
+        self.assertEqual(self.line(self.run_h('switches', 'clock 9000', 'waze'), 'TURN'), ['TURN native 1 0 150 m'])
+
+    def test_waze_6wa_no_fallback_during_hold_or_arrival(self):
+        self.waze_files(self.state())
+        for rs in (2, 3, 4):
+            path = Path(self.tmp.name, 'routeguidance')
+            path.write_text('route_state:n:%s\n' % rs)
+            try:
+                self.assertFalse(self.line(self.run_h('switches', 'clock 9000', 'waze'), 'TURN'))
+            finally:
+                path.unlink()
+
+    def test_waze_6wa_off_by_default(self):
+        self.waze_files(self.state(), gate=None)
+        self.assertFalse(self.line(self.run_h('switches', 'clock 9000', 'waze'), 'TURN'))
+
+    def test_waze_6wa_no_auto_or_6wb(self):
+        self.waze_files(self.state(), car=None)
+        self.assertFalse(self.line(self.run_h('switches', 'clock 9000', 'waze'), 'TURN'))
+        self.assertFalse(self.line(self.run_h('switches', 'layout6wb', 'clock 9000', 'waze'), 'TURN'))
+
+    def test_waze_6wa_malformed_or_unsupported(self):
+        self.waze_files(self.state())
+        for b in [self.state()[:-1], self.state()+b'x', self.state(ts=9100), self.state(valid=0),
+                  self.state(direction=0), self.state(direction=15), self.state(exit_no=2),
+                  self.state(unit=1), self.state(digits=b'200'), self.state(digits=b'25m'),
+                  self.state(digits=b'123456789'), self.state(22, exit_no=10), b'xxxx'+self.state()[4:]]:
+            Path(self.tmp.name, 'cphud_waze.state').write_bytes(b)
+            self.assertFalse(self.line(self.run_h('switches', 'clock 9000', 'waze'), 'TURN'), b)
+
+    def test_waze_6wa_direction_table(self):
+        self.waze_files(self.state())
+        for d, kind, angle in [(1,3,0),(2,49,-45),(3,50,45),(4,47,-135),(5,48,135),(6,1,-90),(7,2,90),
+                               (8,4,-180),(10,12,0),(28,22,-45),(29,23,45),(37,13,-45),(38,14,45)]:
+            Path(self.tmp.name, 'cphud_waze.state').write_bytes(self.state(d))
+            out = self.run_h('switches', 'clock 8100', 'waze')
+            self.assertEqual(self.line(out, 'TURN'), ['TURN ocr %d %d 250 m' % (kind, angle)])
 
     def test_size_question_with_transmission_4_finds_the_6wb(self):
         out = self.run_h('model 1', 'detect')

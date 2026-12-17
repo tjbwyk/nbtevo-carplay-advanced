@@ -13,6 +13,8 @@ it touches.
 
 ## What it does
 
+> **Fork experiment** — [Parked Waze trial for a BMW 6WA cluster without a HUD](docs/WAZE_6WA.md). Disabled by default and awaiting vehicle testing.
+
 ### On iDrive 5: the CarPlay Advanced Settings menu
 
 iDrive 5 HMIs give CarPlay a slot next to a side panel and send it only the knob's rotation and press. The menu plugin adds what

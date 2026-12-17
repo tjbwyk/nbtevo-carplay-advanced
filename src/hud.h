@@ -1608,6 +1608,8 @@ bool readGuide(Guide &g) {
   g.arrived = rs == 2;
   return true;
 }
+#include "waze6wa.h"
+
 void splitDistText(const Guide &g, char *num_, char *unit) {  // "450 m" -> "450" + "m"; without the iPhone's text, metres
   num_[0] = unit[0] = 0;
   if (g.distS[0]) {
@@ -2299,6 +2301,7 @@ void *worker(void *) {
   u32 since = nowMs();
   bool waitLogged = false, navLogged = false;
   u32 navLogs = 0, lastLive = 0;
+  bool wasWaze = false;
   const u32 kGuideGapMs = 8000;
   if (kombi && g_log)
     g_log("CarPlayMenu: HUD: cluster 'kombi': the directions go to the KOMBI from librghook-kombi.so, nothing drawn on MOST");
@@ -2405,7 +2408,7 @@ void *worker(void *) {
     if (coverStep(nowMs()))  // another client's drawing over our picture (a speed camera warning): ours waits (1.4.5)
       continue;
     Guide g;
-    bool got = g_enabled && readGuide(g);
+    bool got = waze6wa::choose(g_enabled != 0, g, wasWaze);
     bool have = got && g.active;
     // 1.4.6 (ghackt issue #5, G30 rghook.log: route state 1, 0, 3, 0, 3, 0, ... all through a route): No Route Set less than
     // kGuideGapMs after guidance or Loading keeps the picture, as the KOMBI has since 1.3.1 (NBT-AAD's grace_s). Until 1.4.6 every 0
