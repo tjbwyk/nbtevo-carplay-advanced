@@ -17,7 +17,11 @@ DRIVER = r'''
 #include "waze_daemon.cpp"
 #undef main
 int main(int argc, char **argv) {
+#ifdef CP_WAZE_HAS_LANES
+  static_assert(CP_WAZE_BASE_SIZE == 184 && sizeof(cp_waze_state_t) == 208, "IPC v1 with lanes");
+#else
   static_assert(sizeof(cp_waze_state_t) == 184, "IPC v1");
+#endif
   if (argc != 2) return 2;
   int w = 0, h = 0;
   std::vector<uint8_t> rgb;
@@ -33,7 +37,7 @@ int main(int argc, char **argv) {
 '''
 
 
-def make_frame(dash, left, width, font, road="Teststraat", street_font=None, size=32):
+def make_frame(dash, left, width, font, road="Teststraat", street_font=None, size=32, distance="250 m"):
     from PIL import Image, ImageDraw, ImageFont
     frame = Image.new("RGB", (1440, 540), (60, 110, 150))
     draw = ImageDraw.Draw(frame)
@@ -45,7 +49,7 @@ def make_frame(dash, left, width, font, road="Teststraat", street_font=None, siz
 
     draw.line(coords([(26, 74), (26, 36), (60, 36)]), fill="white", width=7)
     draw.polygon(coords([(68, 36), (52, 25), (52, 47)]), fill="white")
-    draw.text((x + 120, y + 88), "250 m", fill="white", font=ImageFont.truetype(font, 61), anchor="ls")
+    draw.text((x + 120, y + 88), distance, fill="white", font=ImageFont.truetype(font, 61), anchor="ls")
     draw.text((x + 25, y + 136), road, fill="white", font=ImageFont.truetype(street_font or font, size), anchor="ls")
     return frame.resize((width, width * 3 // 8))
 
@@ -86,6 +90,11 @@ class Replay(unittest.TestCase):
         if (src / 'latin.hpp').is_file():
             for width in (1280, 1440):
                 for dash in (False, True):
+                    # Include the 7.2 km / 72 km confusion reported in st1ng #108.
+                    for label in ('1.2 km', '1,2 km', '7.2 km', '7,2 km', '50 m'):
+                        with self.subTest(width=width, dashboard=dash, distance=label):
+                            lines = run(make_frame(dash, False, width, font, distance=label))
+                            self.assertEqual(host.line(lines, 'TURN'), ['TURN ocr 2 90 ' + label.replace(',', '.')])
                     for road in ('Müllerstraße', 'Königstraße', 'Café', 'België', 'Zürich', 'Große Allee',
                                  'São', 'Málaga', 'Łódź', 'Česká', 'A12', 'IJsselmeer'):
                         with self.subTest(width=width, dashboard=dash, road=road):

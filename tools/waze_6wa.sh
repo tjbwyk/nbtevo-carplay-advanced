@@ -18,7 +18,7 @@ case "${1:-}" in
         die() { echo "$*" >&2; exit 1; }
         . "$HERE/tools/waze_6wa_host.sh"
         trial_reader
-        echo 'European Waze reader verified (247 street characters).' ;;
+        echo 'European Waze reader verified (247 street characters). MOST sender and probe verified.' ;;
     check) run check ;;
     plan) run install --trial-6wa --dry-run ;;
     install)

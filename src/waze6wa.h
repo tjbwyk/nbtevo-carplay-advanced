@@ -6,7 +6,8 @@ namespace waze6wa {
 typedef unsigned char Byte;
 typedef unsigned long long Time;
 enum {
-  bytes = 184,
+  baseBytes = 184,
+  bytes = 208,  // RC7 v1 including the optional lane row and trailing padding
   ttl = 2200
 };  // producer heartbeat 1500 ms
 inline u32 word(const Byte *b) {
@@ -68,7 +69,29 @@ inline bool distance(Guide &g, const Byte *p, u32 unit, u32 metres) {
   return true;
 }
 inline bool decode(const Byte *b, unsigned size, Time now, Guide &out) {
-  if (!b || size != bytes || word(b) != 0x57415a45u || (word(b + 4) & 65535u) != 1 || (word(b + 4) >> 16) > 1 || word(b + 16) != 1)
+  if (!b || (size != baseBytes && size != bytes) || word(b) != 0x57415a45u ||
+      (word(b + 4) & 65535u) != 1 || word(b + 16) != 1)
+    return false;
+  // This 6WA profile shows only the maneuver, distance and road. Never read a
+  // stale lane tail without its flag, or accept a flagged but incomplete row.
+  u32 flags = word(b + 4) >> 16;
+  if (flags == 0x100) {
+    if (size != bytes || word(b + 28))
+      return false;
+    u32 count = word(b + baseBytes);
+    if (count < 2 || count > 8)
+      return false;
+    bool recommended = false;
+    for (u32 i = 0; i < count; ++i) {
+      Byte kind = b[188 + i], arrow = b[196 + i];
+      if ((kind != 1 && kind != 2) || arrow < 1 || arrow > 9)
+        return false;
+      if (kind == 1)
+        recommended = true;
+    }
+    if (!recommended)
+      return false;
+  } else if (flags > 1)
     return false;
   Time ts = Time(word(b + 8)) | (Time(word(b + 12)) << 32);
   if (!ts || ts > now || now - ts > ttl)
@@ -172,7 +195,7 @@ inline bool snapshot(Guide &g) {
   Byte b[bytes + 1];
   long n = read(fd, b, sizeof b);
   close(fd);
-  if (n != bytes)
+  if (n != baseBytes && n != bytes)
     return false;
 #ifdef HUD_FAKE_CLOCK
   Time now = nowMs();
@@ -182,7 +205,7 @@ inline bool snapshot(Guide &g) {
     return false;
   Time now = Time(t.sec) * 1000 + unsigned(t.nsec / 1000000);
 #endif
-  return decode(b, bytes, now, g);
+  return decode(b, unsigned(n), now, g);
 }
 inline bool choose(bool enabled, Guide &g, bool &wasWaze) {
   const bool previous = wasWaze;

@@ -13,6 +13,10 @@ a retrofit box or EntryNav2 (WAY) is present, stop. The trial cannot restore som
 It has been exercised on simulated hosts only. There is no guarantee of recovery from power loss, storage failure,
 an unresponsive unit or loss of access.
 
+The [st1ng RC1 bootloop fix](https://github.com/st1ng/nbtevo-carplay-advanced/releases/tag/v2.0.0-rc.1)
+is for persistent installations. This fork retains its separate startup-free trial. Never use the regular
+installer or its persistent HUD option from this trial ZIP. Do not mix it with another project's installer.
+
 ## Prepare on Windows
 
 1. Use a current Windows 10/11 system with [WSL and Ubuntu](https://learn.microsoft.com/windows/wsl/install)
@@ -23,8 +27,9 @@ an unresponsive unit or loss of access.
    in the folder containing [waze-6wa.cmd](../waze-6wa.cmd). Retain this folder, including its **BACKUP** directory,
    through verification. Use one car per folder. Never upload CHECK files, backups, logs or credentials.
 3. Run `.\waze-6wa.cmd prepare`. This offline command checks dependencies and verifies the bundled
-   [European street reader](../tools/ocr/cphud-waze-eu). The launcher ignores any old `cphud-waze` in the
-   repository root. It checks SHA-256 again immediately before upload. A mismatch stops the test.
+   [European street reader](../tools/ocr/cphud-waze-eu). The helper checks the SHA-256 of the reader,
+   MOST sender and cluster probe during preparation and again for plan, install and test. A mismatch stops
+   the operation. Rollback and verification remain independent of the reader checksum.
    Only proceed if you trust this screen reader. Do not install the other project's hooks or menu.
    When upgrading, first finish any previous trial and verify its rollback with its original folder.
 
@@ -55,6 +60,22 @@ The helper runs in the foreground, disables ordinary OCR logging, and refuses pr
 It normally removes its temporary files on exit. Keep the terminal open. Ctrl-C or a lost connection may only stop
 the local command. Wait for the timer before checking again.
 
+## Parked acceptance checks
+
+- Keep the cluster awake. Check a short turn in metres and, if available without moving the car, a decimal
+  distance in kilometres. Compare the arrow, number, unit and road independently against the center display.
+  Try an accented road only if one is readily available. Try each layout in its own session.
+- Cancel Waze while the test is still running. Confirm the last turn clears. A write to the state file
+  alone is insufficient. If the screen freezes, an old turn persists, a warning disappears, or CarPlay
+  becomes unstable, stop testing. Wait for the session to end, disconnect CarPlay and roll back.
+- On observed competing MOST drawing traffic the sender yields, even before its first draw. It waits
+  for 4 seconds of silence, or 5 seconds for a BMW navigation burst. Repeated traffic can suppress
+  guidance indefinitely. This is a traffic heuristic. It cannot detect every warning, determine how long
+  a silent alert remains visible, or retract a command already in flight. Do not provoke warnings.
+- After verification, confirm the normal BMW turn appears and clears again. Record only the software
+  version, layout, approximate time to clear, comparison results and verification outcome. Redact route
+  details and identifiers. Keep the original ZIP and private local backups.
+
 ## What verification covers
 
 The computer re-reads `start_screen.sh` and `mm-ipod` independently before installation, compares the backup
@@ -73,10 +94,11 @@ trial directories, link and session markers. It cannot certify running processes
 
 ## Road names
 
-This branch includes its own ARMv7 screen reader, derived from [ftojke's reader](https://github.com/ftojke/BMW-iDrive6-CarPlay-HUD/tree/7c97af07140ea46ffa0be0f53171f42c56816b7f).
+This branch includes its own ARMv7 screen reader, derived from [ftojke's reader](https://github.com/ftojke/BMW-iDrive6-CarPlay-HUD/tree/c803d18c03e77c09e36f431811e6d553e2958c1e).
 It recognizes 247 street characters, including German umlauts and ß, French and Dutch accents, Portuguese
 tildes, Nordic letters and many Central and Eastern European Latin letters. See the [alphabet and build
-instructions](../tools/ocr/README.md). The distance and icon templates are unchanged.
+instructions](../tools/ocr/README.md). The RC7-based reader filters snow and road badges. It also checks
+a possible leading 1 against two extra glyph samples when the initial result is an invalid leading t.
 
 The 6WA path sends validated UTF-8 as UTF-16BE, up to 32 BMP characters. Actual font coverage depends on
 the cluster. Character coverage does not guarantee a correct name. Adjacent letters may touch, an accent can
@@ -85,9 +107,11 @@ This trial targets Latin-script names. Report only anonymized results and firmwa
 
 ## Scope and host checks
 
-The [reader](../src/waze6wa.h) consumes the [v1 IPC record](https://github.com/ftojke/BMW-iDrive6-CarPlay-HUD/blob/7c97af07140ea46ffa0be0f53171f42c56816b7f/src/waze_ipc.h)
-on the existing MOST worker. It requires the trial flag, explicit 6WA, primary terminal and no mirror. Active native
-CarPlay guidance takes priority. The existing BMW navigation yield logic remains in place. There is no automatic
+The [reader](../src/waze6wa.h) consumes the [v1 IPC record](https://github.com/ftojke/BMW-iDrive6-CarPlay-HUD/blob/c803d18c03e77c09e36f431811e6d553e2958c1e/src/waze_ipc.h)
+on the existing MOST worker. Both the original 184-byte record and the 208-byte RC7 record are supported.
+An advertised lane row must be complete and valid. This profile renders the arrow, distance and road only.
+No map, second CarPlay display or lane row is requested. It requires the trial flag, explicit 6WA, primary terminal and no mirror. Active native
+CarPlay guidance takes priority. The worker and sender both check competing display traffic. There is no automatic
 Waze detection. Only metric distances and a subset of maneuvers for right-hand traffic are supported. Unknown
 directions are dropped. A record older than 2.2 seconds is rejected. This measures time since the last write.
 The external tracker can retain an earlier observation for several seconds and refresh the timestamp.

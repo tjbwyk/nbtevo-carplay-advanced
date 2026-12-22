@@ -757,11 +757,10 @@ double buffers. The HUD shows what the cluster's guidance shows. `hud.h` does th
 
 - **Another client's warning over the CarPlay picture** (1.4.5, ghackt issue #5: 2018 G30 530i, NBT Evo ID6; a speed camera alert
   hid the CarPlay picture until the next maneuver, and with Fill and Blink on the alerts did not show): a drawing call of another
-  client that does not start the BMW navigation's wait (`navSeen`: fewer than 4 picture calls in 3 s) sets `g_coverMs`. While the
-  CarPlay picture is up, `coverStep` (worker, after the navigation wait) then sends nothing of ours (no blink, fill or distance) and
-  forgets the picture (`redrawSoon`) until that client has been quiet `kCoverMs` (4 s): the whole picture is drawn again. Covered for
-  more than `kCoverMaxMs` (15 s) at a stretch = a stray sender (1.3.2): ignored for the session. Not seen in a log yet: which calls
-  the alert makes (a HUD debug log during an alert shows them). Tests in test_hud_6wb_path.py (`shown`, `cover`).
+  client that does not start the BMW navigation's wait (`navSeen`: fewer than 4 picture calls in 3 s) sets `g_coverMs`.
+  The worker waits even before the first picture and forgets a covered picture until 4 s of silence. Continuous traffic
+  keeps priority for the entire session. Check again in `call` before each draw, including mirrors. This is a traffic
+  heuristic only. A silent alert may still be visible after the wait. See test_hud_6wb_path.py (`shown`, `cover`).
 
 ## Directions on an Ethernet KOMBI (`src/kombi.h`, `src/rgkombi.cpp`)
 

@@ -15,6 +15,13 @@ class Trial(Base, unittest.TestCase):
         d.mkdir()
         for name in ('waze_6wa_host.sh', 'waze_6wa.sh', 'waze_6wa_test.sh'):
             shutil.copyfile(HERE / 'tools' / name, d / name)
+        # The simulated installer uses mock ARM payloads. Keep real checksums in the shipped helper.
+        host = d / 'waze_6wa_host.sh'
+        for name in ('librghook-most.so', 'libcpprobe.so'):
+            actual = hashlib.sha256((HERE / 'plugin' / name).read_bytes()).hexdigest()
+            mock = hashlib.sha256((self.root / 'plugin' / name).read_bytes()).hexdigest()
+            self.assertIn(actual, host.read_text())
+            host.write_text(host.read_text().replace(actual, mock))
         self.reader = d / 'ocr' / 'cphud-waze-eu'
         self.reader.parent.mkdir()
         shutil.copyfile(HERE / 'tools' / 'ocr' / self.reader.name, self.reader)
@@ -53,6 +60,13 @@ else exec /bin/rm "$@"; fi''')
         self.reader.unlink()
         self.assertIn('Missing', self.op('prepare', False))
         self.assertFalse(self.calls())
+
+    def test_mixed_sender_refused_before_install(self):
+        sender = self.root / 'plugin' / 'librghook-most.so'
+        sender.write_bytes(sender.read_bytes() + b'mixed release')
+        for action in ('prepare', 'plan', 'install'):
+            self.assertIn('checksum', self.op(action, False))
+            self.clean()
 
     def test_verify_detects_boot_change(self):
         self.op('install')

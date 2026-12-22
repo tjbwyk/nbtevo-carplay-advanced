@@ -231,6 +231,25 @@ class Hud6wbPath(unittest.TestCase):
             self.assertIn(bytes([0, handle, 0]) + value.encode('utf-16-be') + b'\0\0', self.texts(out))
         self.assertIn((0x204, b'\0\1\0'), [(f, d) for _, _, f, d in calls])
 
+    def test_waze_rc7_lane_extension_only_draws_the_base_maneuver(self):
+        self.waze_files(self.state())
+        def render(data):
+            Path(self.tmp.name, 'cphud_waze.state').write_bytes(data)
+            return self.run_h('switches', 'clock 8100', 'waze')
+
+        def row(flags=256, count=2, kind=b'\2\1', arrow=b'\1\7', direction=7):
+            base = self.state(direction)
+            return base[:6] + struct.pack('<H', flags) + base[8:] + struct.pack('<I8s8s4x', count, kind, arrow)
+
+        base = self.calls(render(self.state()))
+        self.assertTrue(base)
+        for data in (row(), row(0, 0), row(1, 0), row(0, 99)):
+            self.assertEqual(self.calls(render(data)), base)
+        for data in [row()[:n] for n in range(184, 208)] + [
+                row() + b'x', row(257), row(2), row(count=1), row(count=9), row(kind=b'\2\2'),
+                row(kind=b'\1\3'), row(arrow=b'\0\1'), row(arrow=b'\1\x0a'), row(direction=10)]:
+            self.assertFalse(self.line(render(data), 'TURN'), data)
+
     def test_waze_6wa_road_encoding(self):
         # Post-OCR IPC, independent of screen recognition and cluster font coverage.
         self.waze_files(self.state())
@@ -648,17 +667,18 @@ class Hud6wbPath(unittest.TestCase):
         self.assertTrue([l for l in out if 'drew over the CarPlay picture' in l])
         self.assertTrue([l for l in out if 'the other client is done' in l])
 
-    def test_no_cover_without_a_picture_and_a_sender_that_never_stops(self):
-        out = self.run_h('clock 1000', 'foreign 21d', 'cover')                         # no CarPlay picture up: nothing to cover
-        self.assertEqual(self.line(out, 'COVER'), ['COVER 0 SHOWN 0'])
-        cmds = ['clock 1000', 'shown 1']
-        for k in range(20):                                                            # a call every second, 20 s long
+    def test_cover_before_first_picture_and_continuous_traffic(self):
+        cmds = []
+        for k in range(32):
             cmds += ['clock %d' % (1000 + k * 1000), 'foreign 210', 'cover']
-        out = self.run_h(*cmds)
-        cov = [l.split()[1] for l in self.line(out, 'COVER')]
-        self.assertEqual(cov[:16], ['1'] * 16)
-        self.assertEqual(set(cov[17:]), {'0'})                                        # ignored after 15 s, as before 1.4.5
-        self.assertTrue([l for l in out if 'keeps drawing: ignored for this session' in l])
+        out = self.run_h(*cmds, 'clock 35999', 'cover', 'clock 36000', 'cover', 'foreign 210', 'cover')
+        self.assertEqual(self.line(out, 'COVER'), ['COVER 1 SHOWN 0'] * 33 + ['COVER 0 SHOWN 0', 'COVER 1 SHOWN 0'])
+
+    def test_send_guard_between_worker_checks(self):
+        for traffic, wait in [(['foreign 210'], 4000), (['foreign 21d'] * 4, 5000)]:
+            cmds = ['clock 1000'] + traffic
+            self.assertFalse(self.calls(self.run_h(*cmds, 'clock %d' % (999 + wait), 'draw')))
+            self.assertTrue(self.calls(self.run_h(*cmds, 'clock %d' % (1000 + wait), 'draw')))
 
     def test_own_calls_coming_back_late_are_ours(self):
         # pictures with lanes, more than 64 calls in all (three since 1.5.2: no outlines); every call came back with 0x2000 (sWrite):

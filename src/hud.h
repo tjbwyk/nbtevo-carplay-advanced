@@ -333,17 +333,24 @@ volatile u32 g_burstMs, g_burstN, g_foreignLogged;
 // on the alerts did not show at all): a drawing call of another client that does not start the wait above (a speed camera warning,
 // drawn with a few calls on the navigation's handles, which are ours too) hid the CarPlay picture without the worker knowing, so it
 // came back only with the next maneuver; and the blink's buffer switch and the fill's redraws painted over the warning. Now such a
-// call while the CarPlay picture is up "covers" it: nothing of ours is sent (no effect, no distance) until the other client has been
-// quiet kCoverMs, then the whole picture is drawn again. A client that never stops (more than kCoverMaxMs at a stretch: the stray
-// senders 1.3.2 met) is ignored for the rest of the session, as before 1.4.5.
-const u32 kCoverMs = 4000, kCoverMaxMs = 15000;
+// call reserves the terminal even before the first CarPlay picture. Continuing traffic never expires into a session bypass.
+const u32 kCoverMs = 4000;
 volatile u32 g_coverMs;  // the last such call (0: none)
+bool recentDraw(u32 now, u32 last, u32 duration) {
+  // Unsigned elapsed time wraps. Timestamp zero is stored as one.
+  return last && (now - last < duration || (now == 0 && last == 1));
+}
+bool displayBusy() {
+  u32 cover = g_coverMs, nav = g_navMs;
+  u32 now = nowMs();
+  return recentDraw(now, cover, kCoverMs) || recentDraw(now, nav, 5000);
+}
 bool pictureCall(u16 fkt) {
   return fkt == 0x21D || fkt == 0x21E || fkt == 0x20E || fkt == 0x220 || fkt == 0xC05 || fkt == 0xC09;
 }
 void navSeen(u8 inst, u16 src, u16 dst, u16 fkt, u8 op, const u8 *d, u32 n) {
   u32 now = nowMs();
-  bool waiting = g_navMs && now - g_navMs < 5000;
+  bool waiting = recentDraw(now, g_navMs, 5000);
   if (pictureCall(fkt)) {
     if (!g_burstN || now - g_burstMs > 3000) {
       g_burstMs = now;
@@ -1087,7 +1094,8 @@ void hudFill(u16 fkt, u8 *d, u32 n, u8 inst) {
 // Every drawing call goes to the terminal drawn on and, while g_mirror, to the other one with its handles: all of them start with a
 // handle, SwitchVisibility (20E) with two. Not the size question (C04): its answer steers this terminal only. primary: only here.
 bool call(u16 fkt, const u8 *d, u32 n, bool primary = false, u32 tx = 0) {
-  if (!g_registered || !g_host)
+  // A warning may have started during a multi-call redraw, after the worker check.
+  if (!g_registered || !g_host || (fkt != 0xC04 && displayBusy()))
     return false;
   u8 c3[3];
   if (n == 3) {  // a colour for the 6WB's HUD (hudFill)
@@ -1115,9 +1123,11 @@ bool call(u16 fkt, const u8 *d, u32 n, bool primary = false, u32 tx = 0) {
       box2Points(m, n);
     u8 mi = instOf(1 - slotOf(g_inst));
     hudFill(fkt, m, n, mi);
-    noteSent(fkt, m, n);
     usleep(5000);
-    send(mh, kFBlock, mi, fkt, kOpStartResultAck, m, n);
+    if (!displayBusy()) {
+      noteSent(fkt, m, n);
+      send(mh, kFBlock, mi, fkt, kOpStartResultAck, m, n);
+    }
   }
   usleep(20000);  // like the navigation: one call at a time, no bursts
   return ok;
@@ -2264,29 +2274,22 @@ void redrawSoon() {
 }
 // The worker's step for g_coverMs (1.4.5, above navSeen): true = covered, send nothing of ours this tick. The first covered tick
 // forgets the picture (redrawSoon), so the tick after the other client's last call + kCoverMs draws it whole again.
-volatile u32 g_coverFrom, g_coverLogs;
-volatile bool g_coverOff;
+volatile u32 g_coverLogs;
 bool coverStep(u32 now) {
-  u32 c = g_coverMs;
-  bool recent = c && now - c < kCoverMs;
-  if (recent && !g_coverOff && (g_shown || g_coverFrom)) {
-    if (!g_coverFrom) {
-      g_coverFrom = now ? now : 1;
+  static bool covered = false;
+  if (recentDraw(now, g_coverMs, kCoverMs)) {
+    if (!covered) {
+      covered = true;
       if (g_coverLogs < 20 && g_log) {
         g_coverLogs++;
         g_log("CarPlayMenu: HUD: another client drew over the CarPlay picture (a warning?): CarPlay waits until it is done");
       }
-      redrawSoon();  // nothing of ours until then, the whole picture after
-    } else if (now - g_coverFrom > kCoverMaxMs) {
-      g_coverOff = true;
-      if (g_log)
-        g_log("CarPlayMenu: HUD: the other client keeps drawing: ignored for this session, CarPlay guidance draws");
+      redrawSoon();
     }
-    if (!g_coverOff)
-      return true;
+    return true;
   }
-  if (g_coverFrom) {
-    g_coverFrom = 0;
+  if (covered) {
+    covered = false;
     if (g_coverLogs <= 20 && g_log)
       g_log("CarPlayMenu: HUD: the other client is done: CarPlay guidance drawn again");
   }
@@ -2351,7 +2354,7 @@ void *worker(void *) {
       if (g_log)
         g_log(m);
     }
-    if (g_measureDue && !g_shown && !(g_navMs && nowMs() - g_navMs < 5000))
+    if (g_measureDue && !g_shown && !(recentDraw(nowMs(), g_navMs, 5000)))
       measureBox();
     if (g_night != lastNight) {  // day / night: an effect on show is drawn again in its colour
       lastNight = g_night;
@@ -2385,7 +2388,7 @@ void *worker(void *) {
     }
     if (g_seen6wb && !g_6wb && !g_shown && !g_mapKnown)  // the BMW navigation drew on 6WB handles: this cluster is a 6WB
       use6wb("the BMW navigation draws on 0x18..0x35");
-    bool nav = g_navMs && nowMs() - g_navMs < 5000;  // the BMW navigation uses the terminal: it has priority
+    bool nav = recentDraw(nowMs(), g_navMs, 5000);  // the BMW navigation uses the terminal: it has priority
     if (nav) {
       if (!navLogged && navLogs < 20 && g_log) {  // each wait said once, without debug_log too (1.3.2)
         navLogs++;

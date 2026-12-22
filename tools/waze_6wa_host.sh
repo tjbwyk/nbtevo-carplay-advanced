@@ -44,13 +44,19 @@ trial_active() {
     trial_compare "$PLUGIN/libcpprobe.so" "$SRC/libcpprobe.so"
 }
 
-# Both prepare and the pre-upload check select only the bundled European build.
+# Detect incomplete extracts and mixed reader/sender revisions before the trial.
+# Do not make removal or verification depend on the OCR package.
+trial_check_file() {
+    [ -f "$HERE/$1" ] && [ ! -L "$HERE/$1" ] || die "Missing $1. Extract the full branch ZIP."
+    digest=$($SHA256 < "$HERE/$1") || die "Cannot read $1."
+    [ "${digest%% *}" = "$2" ] || die "Wrong $1 checksum. Check the original ZIP."
+}
+
 trial_reader() {
     reader=$HERE/tools/ocr/cphud-waze-eu
-    [ -f "$reader" ] && [ ! -L "$reader" ] || die 'Missing European OCR reader. Extract the full branch ZIP.'
-    hash=$($SHA256 < "$reader") || die 'Cannot read European OCR reader.'
-    [ "${hash%% *}" = e300eb5bf2bf5f0c598351f1c18413b9fd79e99c9281b5d7c74c8566b227e603 ] ||
-        die 'Wrong European OCR reader checksum. Nothing launched.'
+    trial_check_file tools/ocr/cphud-waze-eu 883ddc648f1c1e59d68ee22fcc3504426056ac3d50458864c81c64c60ca42e95
+    trial_check_file plugin/librghook-most.so 12191f3f74d59a78e27e62496cc2ccc87365020dfc998ef0f1091b79a0152fcd
+    trial_check_file plugin/libcpprobe.so 2e87094d2303007628f446732e6a0044f0aa0361c6d62e0e273e13e336495622
 }
 
 trial_run() {
@@ -73,6 +79,7 @@ trial_before() {
             trial_verify
             exit 0 ;;
         install)
+            trial_reader
             case "$KIND:$hmi_version" in id6:NBTevo_*) ;; *) die 'Trial needs a recognized NBT Evo iDrive 6.' ;; esac
             omap "/bin/ksh -c 'for f in $PLUGIN $SETTINGS $NBT_AAD_PLUGIN $LOCK; do
                 if [ -e \$f ] || [ -L \$f ]; then exit 1; fi

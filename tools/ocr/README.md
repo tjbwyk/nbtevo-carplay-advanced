@@ -1,10 +1,12 @@
 # European Latin street OCR
 
 The [parked trial](../../docs/WAZE_6WA.md) runs the bundled `cphud-waze-eu` on hu-omap.
-It is built from ftojke's [v1 standalone reader](https://github.com/ftojke/BMW-iDrive6-CarPlay-HUD/tree/7c97af07140ea46ffa0be0f53171f42c56816b7f)
+It is built from ftojke's [v1 standalone reader](https://github.com/ftojke/BMW-iDrive6-CarPlay-HUD/tree/c803d18c03e77c09e36f431811e6d553e2958c1e)
 with [street recognition changes](streets.patch). See [NOTICE](../../NOTICE), [LICENSE](../../LICENSE)
-and [font notices](FONT-NOTICES.txt). Only the screen reader changes. The 184-byte record,
-turn classification, distance templates and 6WA renderer retain their existing formats.
+and [font notices](FONT-NOTICES.txt). The [RC7 release](https://github.com/ftojke/BMW-iDrive6-CarPlay-HUD/releases/tag/v0.9.2-rc7)
+extends the 184-byte v1 prefix to 208 bytes. Both host and ARM builds check the layout.
+The original distance templates remain intact. A separate pair of 61 px samples can resolve an
+invalid leading t as a 1 only when the new score reaches 0.80 and improves by more than 0.10.
 
 The [generator](europe.py) keeps 77 original street templates and adds endpoint-aligned, threshold-cropped
 samples from two fonts. It checks the source hashes and font coverage. The resulting 568 templates represent
@@ -54,7 +56,7 @@ sha256sum out/ocr/cphud-waze-eu tools/ocr/cphud-waze-eu
 
 Rebuilding writes to the output directory only. Before publishing a changed binary, test that build and
 update the SHA-256 in [the host helper](../waze_6wa_host.sh). The bundled binary has SHA-256
-`e300eb5bf2bf5f0c598351f1c18413b9fd79e99c9281b5d7c74c8566b227e603`.
+`883ddc648f1c1e59d68ee22fcc3504426056ac3d50458864c81c64c60ca42e95`.
 
 ## Synthetic replay results
 
@@ -72,16 +74,20 @@ for size in 29 32; do
 done
 ```
 
-| Exact label match | Original | European | Previously correct cases lost |
+| Exact label match | RC7 | European | Previously correct cases lost |
 | --- | ---: | ---: | ---: |
-| 29 px left | 328 | 1180 | 1 |
-| 29 px right | 326 | 1180 | 1 |
+| 29 px left | 332 | 1180 | 5 |
+| 29 px right | 330 | 1180 | 5 |
 | 32 px left | 319 | 1233 | 0 |
 | 32 px right | 320 | 1233 | 2 |
-| Total out of 5376 | 1293 | 4826 | 4 |
+| Total out of 5376 | 1301 | 4826 | 12 |
 
-The four regressions are case differences in Teststraat and Žižkov with Liberation Sans. All 5376
+The previous European build also had 4826 exact matches. On this set the new build
+misses 12 labels that plain RC7 reads correctly. All 5376
 European-reader cases returned the expected layout, turn and distance. In separate QEMU boots, the ARM
-binary running under QNX 6.5 parsed eight synthetic PPM cards with the expected names, directions and
-distances and exited successfully. These checks do not test physical capture, CPU use on the head unit,
+binary running under QNX 6.5 parsed 13 synthetic PPM cards with the expected names, directions and
+distances and exited successfully. Eight use 250 m. The other five cover 50 m, 1.2 km, 1,2 km,
+7.2 km and 7,2 km. The decimal cases also run through the simulated MOST path in both layouts
+and resolutions. See [st1ng #108](https://github.com/st1ng/nbtevo-carplay-advanced/pull/108)
+for the motivating 7.2 km case. These checks do not test physical capture, CPU use on the head unit,
 the car's fonts or Windows connectivity.

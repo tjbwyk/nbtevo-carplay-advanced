@@ -1,26 +1,23 @@
 --- waze_banner.hpp
 +++ waze_banner.hpp
-@@ -15,2 +15,3 @@
- #include "waze_font_data.hpp"
+@@ -15,0 +16 @@
 +#include "latin.hpp"
-
-@@ -105,3 +106,3 @@
-                         const char** best_utf8,
+@@ -127 +128 @@
 -                        bool digits_only) {
 +                        bool digits_only, bool two_dots = false) {
-     int gw = x1 - x0 + 1;
-@@ -200,2 +201,4 @@
-         }
+@@ -221,0 +223,2 @@
 +        // A two-dot accent distinguishes a diaeresis from a macron or tilde.
 +        if (tmpls == kStreetTemplates && two_dots != european::diaeresis(gt.utf8)) continue;
-         float dot = 0.0f;
-@@ -261,23 +264,26 @@
-     bool prev_lower = false;
+@@ -283,0 +287 @@
 +    bool prev_upper = false;
-     for (size_t i = 0; i < s.size(); ) {
+@@ -285,24 +289,22 @@
 -        unsigned char c = (unsigned char)s[i];
 -        if (c < 0x80) {
--            if (c == 'I' && prev_lower) {
+-            bool next_lower = (i + 1 < s.size()) &&
+-                              ((unsigned char)s[i + 1] >= 'a' && (unsigned char)s[i + 1] <= 'z');
+-            bool prev_upper = (i > 0) &&
+-                              ((unsigned char)s[i - 1] >= 'A' && (unsigned char)s[i - 1] <= 'Z');
+-            if (c == 'I' && (prev_lower || (prev_upper && next_lower))) {
 -                s[i] = 'l';
 -                prev_lower = true;
 -            } else {
@@ -60,17 +57,64 @@
 +        }
 +        prev_lower = european::lower(cp);
 +        prev_upper = european::upper(cp);
-     }
-@@ -417,3 +423,6 @@
-     int space_gap = (int)(cap_h * 0.30f);
+@@ -363,0 +366,27 @@
++// Preserve detached Latin marks (including dots and cedillas) on clean street
++// lines. On snowy frames keep RC7's stricter particle rejection.
++inline void mergeStreetMarks(const std::vector<Box>& ccs, std::vector<Box>& merged) {
++    for (size_t i = 0; i < ccs.size(); ++i) {
++        const Box& b = ccs[i];
++        bool did = false;
++        for (size_t j = 0; j < merged.size(); ++j) {
++            Box& m = merged[j];
++            int ov = (b.x1 < m.x1 ? b.x1 : m.x1) - (b.x0 > m.x0 ? b.x0 : m.x0) + 1;
++            int mw = m.x1 - m.x0 + 1;
++            int bw = b.x1 - b.x0 + 1;
++            int minw = mw < bw ? mw : bw;
++            int vgap = (b.y0 > m.y1) ? (b.y0 - m.y1) : ((m.y0 > b.y1) ? (m.y0 - b.y1) : 0);
++            if (ov >= (int)(0.45f * (float)minw) && vgap <= 12) {
++                if (b.x0 < m.x0) m.x0 = b.x0;
++                if (b.y0 < m.y0) m.y0 = b.y0;
++                if (b.x1 > m.x1) m.x1 = b.x1;
++                if (b.y1 > m.y1) m.y1 = b.y1;
++                m.px_count += b.px_count;
++                did = true;
++                break;
++            }
++        }
++        if (!did) merged.push_back(b);
++    }
++}
++
+@@ -497 +526,2 @@
+-    for (size_t i = 0; i < ccs.size(); ++i) {
++    if (is_street && !snow) mergeStreetMarks(ccs, merged);
++    for (size_t i = 0; (!is_street || snow) && i < ccs.size(); ++i) {
+@@ -507,0 +538,3 @@
++    // Match both dots of a diaeresis to the original stem, not to the first dot.
++    std::vector<Box> stems;
++    if (!smalls.empty()) stems = merged;
+@@ -515 +548 @@
+-        for (size_t j = 0; j < merged.size(); ++j) {
++        for (size_t j = 0; j < stems.size(); ++j) {
+@@ -517 +550,2 @@
+-            int mw = m.x1 - m.x0 + 1;
++            const Box& stem = is_street ? stems[j] : m;
++            int mw = stem.x1 - stem.x0 + 1;
+@@ -520,2 +554,2 @@
+-            if (b.y1 > m.y0) continue; // strictly above only (never merge snow below a glyph!)
+-            int vgap = m.y0 - b.y1;
++            if (b.y1 > stem.y0) continue; // strictly above only (never merge snow below a glyph!)
++            int vgap = stem.y0 - b.y1;
+@@ -524 +558 @@
+-            int ov = (b.x1 < m.x1 ? b.x1 : m.x1) - (b.x0 > m.x0 ? b.x0 : m.x0) + 1;
++            int ov = (b.x1 < stem.x1 ? b.x1 : stem.x1) - (b.x0 > stem.x0 ? b.x0 : stem.x0) + 1;
+@@ -579 +613,4 @@
 -    if (space_gap < 6) space_gap = 6;
 +    if (is_street) {
 +        space_gap = (int)(cap_h * 0.36f);
 +        if (space_gap < 8) space_gap = 8;
 +    } else if (space_gap < 6) space_gap = 6;
-
-@@ -426,2 +435,11 @@
-
+@@ -587,0 +625,9 @@
 +        int dots = 0;
 +        if (is_street && gh >= 12) {
 +            for (size_t j = 0; j < ccs.size(); ++j) {
@@ -80,16 +124,22 @@
 +                    ++dots;
 +            }
 +        }
-         const char* ch = "?";
-@@ -429,3 +447,3 @@
-                               cap_top, baseline, cap_h,
+@@ -591 +637,12 @@
 -                              tmpls, tmpl_count, &ch, false);
 +                              tmpls, tmpl_count, &ch, false, dots == 2);
-         if (sc > 0.20f) {
-@@ -1363,3 +1381,5 @@
-         drw = dx1 - dx0;
++        // A wide-footed 1 may score as a t. Never replace a digit or a unit.
++        if (!is_street && i == 0 && ch[0] == 't' && !ch[1]) {
++            const char* alt = "?";
++            float one = matchGlyph(soft, rw, b.x0, b.y0, b.x1, b.y1,
++                                   cap_top, baseline, cap_h, kLeadingOne,
++                                   sizeof(kLeadingOne) / sizeof(kLeadingOne[0]), &alt, false);
++            if (one >= 0.80f && one > sc + 0.10f && alt[0] == '1') {
++                ch = alt;
++                sc = one;
++            }
++        }
+@@ -1714 +1771,3 @@
 -        content_left = scan_x0 + r0 - scaleX(16, f.width);
 +        // The first ink of a right arrow may begin well inside the text margin.
 +        // Leave space for the first letter's strokes, still bounded by the card.
 +        content_left = scan_x0 + r0 - scaleX(26, f.width);
-         int min_str_left = card_left + scaleX(4, f.width);
