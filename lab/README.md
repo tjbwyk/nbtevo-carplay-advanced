@@ -1,6 +1,6 @@
 # BMW F20 · 6WA 停车验证
 
-**Apple Maps 和 Google Maps 请进入 [turns](turns/README.md)。** 在 Windows 上用 Codex 打开该目录，运行 `turns.cmd`。首次实车只做 `check`，上游 RC.1 的 FSC 风险见 [#122](https://github.com/st1ng/nbtevo-carplay-advanced/issues/122)。两套流程的安装包、备份和状态不可混用。
+**Apple Maps 和 Google Maps 请进入 [turns](turns/README.md)。** 在 Windows 上用 Codex 打开该目录，运行 `turns.cmd`。可选只读检查，或备份预检后确认安装并保留。上游 RC.1 的 FSC 风险见 [#122](https://github.com/st1ng/nbtevo-carplay-advanced/issues/122)。两套流程的安装包、备份和状态不可混用。
 
 ## 旧版 Waze 试验
 

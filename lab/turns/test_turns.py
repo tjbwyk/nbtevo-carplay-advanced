@@ -10,6 +10,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rc1
+import snapshot
 import turns
 
 BUILD = "NBTEvo_ID5_2403_Release-ID5_2403-525-2403A-Build-1"
@@ -97,8 +98,9 @@ def demo(home, fake):
     for phase in ("baseline", "check", "backup", "plan"):
         s = advance(home, fake, phase)
     rc1.need(s["phase"] == "hold" and "install" not in fake.calls, "failed_hold")
-    advance(home, fake, "install-rc1", "ACCEPT-FSC-RISK")
-    for phase in ("apple", "google", "yield", "wake", "keep", "remove", "verify", "normal"):
+    kept = advance(home, fake, "install-rc1", "ACCEPT-FSC-RISK")
+    rc1.need(kept["phase"] == "kept" and "remove" not in fake.calls, "failed_keep")
+    for phase in ("test", "apple", "google", "yield", "wake", "keep", "remove", "verify", "normal"):
         s = advance(home, fake, phase)
     rc1.need(s["phase"] == "done" and s["plugin"] == "removed_and_original_functions_confirmed",
              "demo_incomplete")
@@ -230,6 +232,7 @@ class TestTurns(unittest.TestCase):
 
     def test_unknown_stops(self):
         self.install()
+        self.go("test")
         self.assertEqual(self.go("apple", "pass", "unknown", "pass", "pass")["phase"], "remove")
         self.assertNotIn("remove", self.fake.calls)
         with self.assertRaises(rc1.Stop):
@@ -286,6 +289,113 @@ class TestTurns(unittest.TestCase):
             (self.home / "release" / rc1.SCRIPT).write_bytes(b"changed")
             with self.assertRaises(rc1.Stop):
                 rc1.validate(self.home)
+
+    def make_pair(self):
+        return dict(zip(snapshot.NAMES, (b"\x00\xff\n\rOK\x01", b"\xff\nSWT\x00\r\n\x1a")))
+
+    def raw_plan(self):
+        self.go("baseline")
+        self.go("check")
+        with patch.object(snapshot, "capture", return_value=self.make_pair()) as read:
+            self.go("snapshot")
+            read.assert_called_once_with(False)
+        return self.go("plan")
+
+    def test_snapshot_preserves_binary(self):
+        pair = self.make_pair()
+        framed = b"".join(b"  " + str(len(x)).encode() + b"\r\n" + x for x in pair.values())
+        self.assertEqual(snapshot.decode(framed * 2), pair)
+        for invalid in (b"", b"0\n", b"99999999\n", framed, framed * 2 + b"extra", b"banner\n" + framed * 2,
+                        framed + framed[:-1], framed + framed[:-1] + b"Z"):
+            with self.assertRaises(rc1.Stop):
+                snapshot.decode(invalid)
+
+    def test_snapshot_immutable(self):
+        pair = self.make_pair()
+        a = snapshot.save_pair(self.home, pair)
+        b = snapshot.save_pair(self.home, pair)
+        self.assertNotEqual(a["folder"], b["folder"])
+        for name, value in pair.items():
+            self.assertEqual((self.home / a["folder"] / name).read_bytes(), value)
+        (self.home / b["folder"] / "manifest.json").write_bytes(b"edited")
+        with self.assertRaises(rc1.Stop):
+            snapshot.verify(self.home, b)
+        snapshot.verify(self.home, a)
+
+    def test_snapshot_failure_and_esys_fallback(self):
+        self.go("baseline")
+        old = self.go("check")
+        with patch.object(snapshot, "capture", side_effect=OSError("private test error")):
+            with self.assertRaises(rc1.Stop):
+                self.go("snapshot")
+        now = turns.load(self.home)
+        self.assertNotEqual(old["ticket"], now["ticket"])
+        self.assertEqual(now["phase"], "backup")
+        self.assertNotIn("snapshot", now)
+        self.assertNotIn("private test error", json.dumps(turns.public(now)))
+        self.assertEqual(self.fake.calls, ["check"])
+        self.assertEqual(self.go("backup")["backup_type"], "esys")
+
+    def test_cannot_read_at_other_stage(self):
+        with patch.object(snapshot, "capture", side_effect=AssertionError):
+            for phase in ("snapshot", "snapshot-local"):
+                with self.assertRaises(rc1.Stop):
+                    self.go(phase)
+
+    def test_failed_or_changed_snapshot_prevents_install(self):
+        s = self.raw_plan()
+        self.assertEqual(s["phase"], "hold")
+        (self.home / s["snapshot"]["folder"] / "SWT").write_bytes(b"altered")
+        with self.assertRaises(rc1.Stop):
+            self.go("install-rc1", "ACCEPT-FSC-RISK")
+        self.assertNotIn("install", self.fake.calls)
+
+    def test_install_can_be_retained(self):
+        s = self.install()
+        self.assertEqual(s["phase"], "kept")
+        self.assertEqual(s["result"], "not_tested")
+        self.assertEqual(self.go("stop")["phase"], "kept")
+        self.assertNotIn("remove", self.fake.calls)
+        self.assertEqual(self.go("test")["phase"], "apple")
+        self.assertEqual(self.go("apple")["phase"], "google")
+        self.assertEqual(self.go("keep")["phase"], "kept")
+        self.assertNotIn("remove", self.fake.calls)
+
+    def test_no_esys_roundtrip(self):
+        for p in (self.home / "evidence").glob("*/*"):
+            p.unlink()
+        state = self.raw_plan()
+        self.assertEqual(state["backup_type"], "raw_pair_only")
+        with self.assertRaises(rc1.Stop):
+            self.go("install-rc1")
+        s = self.go("install-rc1", "ACCEPT-FSC-RISK")
+        self.assertEqual(s["phase"], "kept")
+        report = turns.public(s, True)
+        self.assertNotIn("fsc_count", report)
+        self.assertFalse(report["fsc_restore_verified"])
+        self.assertFalse(report["coding_in_snapshot"])
+        self.assertNotIn(state["snapshot"]["digest"], json.dumps(report))
+        self.assertNotIn("remove", self.fake.calls)
+        self.go("remove")
+        s = self.go("verify")
+        self.assertEqual(turns.public(s)["fields"], turns.BASIC)
+        s = self.go("normal", *["pass"] * 4)
+        self.assertEqual(s["phase"], "done")
+        self.assertEqual(s["plugin"], "removed_functions_confirmed_fsc_unverified")
+        self.assertNotIn("fsc_status", s["observations"]["normal"])
+
+    def test_updates_are_advisory(self):
+        def query(tags):
+            data = [{"tag_name": tag} for tag in tags] + [{"tag_name": "v99.0.0", "draft": True}]
+            with patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(data).encode())), \
+                 patch.object(rc1, "execute", side_effect=AssertionError):
+                return turns.dispatch(self.home, ["updates"])[0]
+        self.assertFalse(query(["v2.0.0-rc.1", "v2.0.0-beta.19", "v2.0.0-rc.2?"])["newer"])
+        self.assertTrue(query(["v2.0.0-rc.10", "v2.0.0-rc.2"])["newer"])
+        newer = query(["v2.0.0-rc.100", "v2.0.0", "v1.5.8"])
+        self.assertEqual(newer["latest_seen"], "v2.0.0")
+        self.assertFalse(newer["installed_update"])
+        self.assertEqual(turns.load(self.home)["phase"], "baseline")
 
     def test_lock(self):
         with turns.lock(self.home), self.assertRaises(OSError):

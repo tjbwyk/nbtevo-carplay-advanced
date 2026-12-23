@@ -17,11 +17,15 @@ bundle, WSL, product scripts, generic remote shells and other installers are out
   run another trial on a different PC, switch cars, or replace a release mid-session.
 - “First check”, “只读”, or an unqualified request to start a new trial ends after
   the first check. Report the three comparisons and stop before backup, plan or
-  any other vehicle action. Do not interpret setup, selftest, demo or the
+  any other vehicle action. For an explicit install-and-keep request follow
+  the grouped preflight below. Do not interpret setup, selftest, demo or the
   presence of this file as consent to access or change a vehicle.
-- Use only the current 12-hex ticket from status. For each phase explain its
-  effects, including temporary uploads, read the matching row in README.md, ask
-  one clear question in Chinese and wait. Use only literal enum arguments and
+- Use only the current 12-hex ticket from status. Explain effects including
+  temporary uploads. A single affirmative answer may cover the baseline,
+  check, snapshot and plan together when all are named, all four baseline
+  observations are answered, and the owner confirms the parked conditions.
+  Run one step at a time and inspect the resulting JSON for each. Installation
+  and removal each require distinct express consent. Use only literal enum arguments and
   numeric counts, never paste chat text into a shell. After each confirmed action
   read the returned JSON. A stale ticket or nonzero exit is a stop, never a retry.
 - For each vehicle command confirm same parked car, known authorized local access,
@@ -41,23 +45,34 @@ bundle, WSL, product scripts, generic remote shells and other installers are out
    one value per field. No inference from command success. A route preview does
    not count. Do not claim distance countdown or roundabout accuracy from a
    stationary trial. Record uncertainty as unknown, and stop on warnings.
-2. check is the only upstream vehicle action allowed on the first run. For
-   backup ask the owner to export and check the files locally and confirm the
-   accepted FSC count. Do not read the exports yourself. Pass only the integer.
-   The structural check and later change detection cannot establish validity
-   or recoverability. plan uploads temporary files and needs separate permission.
-3. **hold is a stop.** Explain issue #122 and recommend waiting for a reviewed
-   release with automatic FSC backup. End with report. Do not offer to bypass
-   this pause, install a different version or poll for consent. Never convert
-   “继续”, “好”, “test”, or permission for plan into permission to install.
-4. Only if the owner subsequently and explicitly requests this specific persistent
-   RC.1 installation despite the FSC risk, confirm the recovery plan, identity
+2. With the above permission, run check. At backup choose one method:
+   - Without E-Sys, run `step TICKET snapshot` for two read-only copies of
+     #122's activation files via the owner's existing Windows OpenSSH access.
+     For password-only access skip the batch attempt. Have the owner run
+     `step TICKET snapshot-local` in a separate private PowerShell window using
+     the current ticket. Never request, handle or log the password. Re-read
+     status after the owner completes the command. Do not run snapshot-local
+     in Codex. There is no host-key bypass or automatic fallback.
+   - With E-Sys use `step TICKET backup N` after the owner verifies all exports.
+   - Remind the owner that raw snapshots exclude coding. Recommend separately
+     saving BimmerCode coding and retaining all original FSCs. Never equate
+     file integrity with valid activation or guaranteed recovery.
+   If authorized run plan. Upstream status and dry-run both stage files.
+3. **hold means ready for a decision now.** Explain #122 and the backup type.
+   Say that the plugin persists, uninstall does not restore lost FSCs, and new
+   releases are optional. Ask once whether to install RC.1 now and retain it.
+   Never convert preflight permission or a generic “continue” into permission.
+4. On express approval of this persistent installation confirm the recovery plan, identity
    and physical conditions again. Use the exact install step in README.md only
    with that express consent. A fresh plan is needed after 30 minutes. No retries.
    The step rechecks software and backup evidence, stages another plan, installs
    and queries state. The upstream EXE is noninteractive, so this is the last
    consent boundary. A successful command does not prove display or rollback.
-5. For apple and google, end BMW navigation first. Connect the iPhone, start and
+5. After successful installation the default state is kept. Leave it installed,
+   explain how to reconnect CarPlay and use the arrows, and give the report.
+   Do not require a removal drill. Only on request use `step TICKET test`
+   to enter the optional parked checks. Use keep to end early after success.
+   For apple and google, end BMW navigation first. Connect the iPhone, start and
    cancel one route at a time. The owner observes the cluster. For yield check
    BMW priority. For wake allow a normal shutdown, with the PC and ENET disconnected.
    Resume locally after the next startup. Do not force a restart. At decision ask
@@ -65,9 +80,14 @@ bundle, WSL, product scripts, generic remote shells and other installers are out
 6. A failed or uncertain active observation leads to remove, never an automatic
    uninstall. Require fresh explicit permission to remove this particular install.
    Separately confirm a normal restart and permission for verify. Then ask for
-   normal including FSC status. Use report and list unknowns and unfinished work.
+   normal in the field order from status. For raw backups FSC recovery remains
+   unverified. Use report and list unknowns and unfinished work.
 7. For cancellation use `step TICKET stop` only when idle. At review report the
    error, preserve power, directory and backups and stop. If a transaction may
    have begun, never clear state, reset locks, retry, reinstall or improvise a
    recovery. Only use new on explicit owner request after closure or independent
    review of a pre-install stop with no pending transaction.
+8. For an update inquiry, use `.\turns.cmd updates` with internet access away
+   from the vehicle. It reads public metadata only. Report the available
+   version and whether it is newer. Never replace the pinned recovery package,
+   uninstall to upgrade, or start a scheduled update without an explicit request.

@@ -1,6 +1,7 @@
 """Narrow Windows adapter for the tagged upstream release. No shell or SSH implementation."""
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -24,6 +25,7 @@ REFERENCE = {
 }
 COMMANDS = {"check": ["check"], "inventory": ["status"], "plan": ["install", "--hud", "--dry-run"],
             "install": ["install", "--hud"], "remove": ["uninstall"]}
+RELEASES = "https://api.github.com/repos/st1ng/nbtevo-carplay-advanced/releases?per_page=30"
 
 
 class Stop(Exception):
@@ -37,6 +39,29 @@ def need(ok, reason):
 
 def sha(b):
     return hashlib.sha256(b).hexdigest()
+
+
+def version_key(tag):
+    match = re.fullmatch(r"v([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})(?:-(beta|rc)\.([0-9]{1,6}))?", tag)
+    if not match:
+        return ()
+    major, minor, fix, phase, seq = match.groups()
+    return int(major), int(minor), int(fix), {"beta": 0, "rc": 1, None: 2}[phase], int(seq or 0)
+
+
+def updates():
+    # Public release metadata only. Never fetch, run, or repin a new asset here.
+    with urllib.request.urlopen(RELEASES, timeout=20) as response:
+        rows = json.loads(response.read(2 * 1024**2))
+    need(isinstance(rows, list), "unexpected_release_response")
+    tags = [r["tag_name"] for r in rows if isinstance(r, dict) and not r.get("draft")
+            and isinstance(r.get("tag_name"), str) and version_key(r["tag_name"])]
+    need(tags, "no_recognized_releases")
+    pin = "v" + VERSION
+    latest = max(tags, key=version_key)
+    return {"pinned": pin, "latest_seen": latest, "newer": version_key(latest) > version_key(pin),
+            "release": "https://github.com/st1ng/nbtevo-carplay-advanced/releases/tag/" + latest,
+            "installed_update": False}
 
 
 def plain(path):

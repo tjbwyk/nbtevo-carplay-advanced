@@ -13,21 +13,22 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import rc1
+import snapshot
 from rc1 import Stop, need
 
 GROUPS = ("fsc", "certs", "fa", "svt", "coding")
 QUESTIONS = {
     "baseline": "Parked F20 6WA, no HUD, stable power, no previous trials or plugins? Confirm original functions.",
     "check": "Same parked car, known authorized ENET access and CarPlay disconnected? Allow a read-only check?",
-    "backup": "Export privately. Confirm all accepted FSCs including CarPlay, certificates, FA, SVT and coding for this car.",
+    "backup": "Allow a read-only double copy of the two #122 files? Alternatively, confirm full E-Sys exports.",
     "plan": "Same car, parked, powered, disconnected, no other session? Allow temporary upload for inventory and dry run?",
-    "hold": "STOP at preflight. RC.1 has no automatic FSC backup. Wait for a reviewed release per #122.",
+    "hold": "Preflight complete. Confirm persistent RC.1 install and retention? Uninstall cannot guarantee FSC recovery.",
     "apple": "While parked, end BMW guidance. Start and cancel Apple Maps. Check the four fields in order.",
     "google": "While parked, start and cancel Google Maps. Check the four fields in order.",
     "yield": "While parked, verify BMW route priority, clearing and recovery of CarPlay guidance.",
     "wake": "After a normal shutdown and next startup, parked without ENET, verify both apps again. No forced reboot.",
     "decision": "Keep installed or separately request removal? Keeping is not verified rollback.",
-    "kept": "Retained on this car. Removal is available with separate permission.",
+    "kept": "Installed and retained. Reconnect CarPlay. Optional test or separately authorized removal.",
     "remove": "Stop testing. Confirm same stable car, prior install, backups, CarPlay disconnected and permission to uninstall.",
     "verify": "After a normal restart, confirm same parked car and permission for temporary upload to verify removal.",
     "normal": "Check original functions again, including FSC status in E-Sys, after removal.",
@@ -57,9 +58,13 @@ def move(s, phase, event):
 def public(s, report=False):
     phase = s["phase"]
     out = {k: s[k] for k in ("version", "phase", "plugin", "result", "observations", "comparison",
-                             "fsc_count", "error", "history") if k in s}
+                             "backup_type", "fsc_count", "error", "history") if k in s}
+    if "snapshot" in s:
+        out.update(raw_files_verified_at_capture=2, fsc_restore_verified=False, coding_in_snapshot=False)
     if not report:
         out.update(question=QUESTIONS[phase], fields=FIELDS.get(phase, []))
+        if phase == "normal" and "snapshot" in s:
+            out.update(question="Check original functions. FSC validity remains unverified.", fields=BASIC)
         if phase not in {"done", "review"}:
             out["ticket"] = s["ticket"]
     return out
@@ -107,9 +112,17 @@ def observe(s, values):
     if phase == "wake":
         s["result"] = "parked_checks_passed"
     if phase == "normal":
-        s["plugin"] = "removed_and_original_functions_confirmed"
+        s["plugin"] = ("removed_functions_confirmed_fsc_unverified" if "snapshot" in s
+                       else "removed_and_original_functions_confirmed")
     move(s, {"baseline": "check", "apple": "google", "google": "yield", "yield": "wake",
              "wake": "decision", "normal": "done"}[phase], phase + "_confirmed")
+
+
+def check_backup(home, s):
+    if "snapshot" in s:
+        snapshot.verify(home, s["snapshot"])
+    else:
+        need(rc1.evidence(home)[0] == s["backup"], "backup_changed")
 
 
 def step(home, s, args, run):
@@ -118,18 +131,35 @@ def step(home, s, args, run):
     phase = s["phase"]
     need(phase not in ("done", "review"), "closed_or_review")
     if action == "stop" and not values:
-        move(s, "remove" if phase in ACTIVE else "review" if phase in ("verify", "normal") else "done",
+        move(s, "kept" if phase == "kept" else "remove" if phase in ACTIVE
+             else "review" if phase in ("verify", "normal") else "done",
              "stopped_by_owner")
-    elif action == "keep" and phase == "decision" and not values:
+    elif action == "test" and phase == "kept" and not values:
+        move(s, "apple", "optional_test_requested")
+    elif action == "keep" and phase in ("apple", "google", "yield", "wake", "decision") and not values:
         move(s, "kept", "retained_by_owner")
     elif phase in FIELDS and action == phase:
-        need(len(values) == len(FIELDS[phase]) and set(values) <= CHOICES, "wrong_observation_fields")
+        need(len(values) == len(public(s)["fields"]) and set(values) <= CHOICES, "wrong_observation_fields")
         observe(s, values)
+    elif phase == "backup" and action in ("snapshot", "snapshot-local") and not values:
+        # A failed read leaves the existing E-Sys option available. No partial data counts.
+        try:
+            pair = snapshot.capture(action == "snapshot-local")
+            info = snapshot.save_pair(home, pair)
+        except (OSError, Stop, KeyboardInterrupt) as exc:
+            s["error"] = str(exc) if isinstance(exc, Stop) else "snapshot_io_failed"
+            move(s, "backup", "snapshot_unconfirmed")
+            save(home, s)
+            raise Stop(s["error"]) from None
+        s.pop("error", None)
+        s.update(snapshot=info, backup_type="raw_pair_only")
+        move(s, "plan", "snapshot_double_read_and_disk_check")
     elif phase == "backup" and action == phase:
         need(len(values) == 1 and values[0].isascii() and values[0].isdecimal(), "expected_fsc_count")
         sig, count = rc1.evidence(home)
         need(count == int(values[0]), "accepted_fsc_count_mismatch")
-        s.update(backup=sig, fsc_count=count)
+        s.pop("error", None)
+        s.update(backup=sig, fsc_count=count, backup_type="esys")
         move(s, "plan", "exports_present_owner_confirmed")
     else:
         if action == "install-rc1":
@@ -140,7 +170,7 @@ def step(home, s, args, run):
                  or phase in ACTIVE and action == "remove")
         need(valid and not values, "wrong_step")
         if action in ("plan", "install-rc1"):
-            need(rc1.evidence(home)[0] == s["backup"], "backup_changed")
+            check_backup(home, s)
         if action == "install-rc1":
             need(0 <= time.time() - s["planned"] < 1800, "plan_expired")
         if action == "remove":
@@ -174,7 +204,7 @@ def drive(home, s, action, run):
             s["planned"] = time.time()
             move(s, "hold", "plan_passed_no_install")
             return
-        need(rc1.evidence(home)[0] == s["backup"], "backup_changed")
+        check_backup(home, s)
         s["plugin"] = "installation_unconfirmed"
         save(home, s)
         s["transaction"] = run(home, "install")
@@ -182,7 +212,7 @@ def drive(home, s, action, run):
         rc1.inventory(installed_status, True)
         rc1.verify_transaction(home, installed_status, s["transaction"])
         s["plugin"] = "installed"
-        move(s, "apple", "install_and_local_transaction_checked")
+        move(s, "kept", "install_and_local_transaction_checked")
     elif action == "remove":
         need(run(home, "check") == s["comparison"], "review_firmware_difference")
         installed_status = run(home, "inventory")
@@ -203,6 +233,8 @@ def drive(home, s, action, run):
 def dispatch(home, args):
     verb, *params = args or ["status"]
     need(verb == "step" or not params, "unexpected_arguments")
+    if verb == "updates":
+        return rc1.updates(), 0
     need(verb in {"prepare", "status", "step", "report", "new"}, "unknown_action")
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     with lock(home):
@@ -236,7 +268,7 @@ def main(args):
     if args in (["selftest"], ["demo"]):
         return subprocess.call([sys.executable, "-I", "-B", str(HERE / "test_turns.py"), *args])
     if args == ["help"]:
-        print("status | report | prepare | selftest | demo | step TICKET PHASE [values] | new")
+        print("status | report | prepare | updates | selftest | demo | step TICKET PHASE [values] | new")
         return 0
     try:
         need(os.name == "nt" and os.getenv("LOCALAPPDATA") and not os.getenv("CI"), "local_windows_only")
