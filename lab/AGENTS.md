@@ -1,4 +1,12 @@
-# Local operator for the parked F20 trial
+# Select the correct parked F20 trial
+
+For Apple Maps, Google Maps or a no-Waze request, work only in [turns/](turns/), read
+[turns/AGENTS.md](turns/AGENTS.md) and follow that workflow exclusively. Use Windows Python and
+turns.cmd. Do not start lab.cmd, use the bundle, or run the Waze trial below. An existing Waze
+trial must be resolved separately before a new vehicle session. If the intended trial is
+unclear, ask which one before any vehicle operation.
+
+## Legacy Waze trial only
 
 Use Chinese with the owner. Work from this repository root on the owner's Windows laptop with ENET and the same WSL Ubuntu distribution throughout. Use `.\lab.cmd` from PowerShell or `python3 -I -B ./lab.py` inside WSL. In a cloud session or CI, limit work to offline tests and mock devices. Never start a vehicle step from a cloud runner.
 

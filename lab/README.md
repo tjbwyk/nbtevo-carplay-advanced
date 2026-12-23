@@ -1,4 +1,8 @@
-# BMW F20 · 6WA Waze 停车验证
+# BMW F20 · 6WA 停车验证
+
+**Apple Maps 和 Google Maps 请进入 [turns](turns/README.md)。** 在 Windows 上用 Codex 打开该目录，运行 `turns.cmd`。首次实车只做 `check`，上游 RC.1 的 FSC 风险见 [#122](https://github.com/st1ng/nbtevo-carplay-advanced/issues/122)。两套流程的安装包、备份和状态不可混用。
+
+## 旧版 Waze 试验
 
 这套独立的本地测试工具，面向原厂 NBT Evo iDrive 6、6WA、无 HUD 的 F20。它只调度[固定版本 f45bbab](https://github.com/tjbwyk/nbtevo-carplay-advanced/tree/f45bbabcef7eaad65cad4d094e7d52f538b9979c)的试验入口。软件和车机端脚本保留原样。独立 Git bundle 提供单独的根提交。GitHub 上的 lab/6wa-agent 分支只在 lab 子目录发布测试工具，不要将该分支合入产品分支。
 

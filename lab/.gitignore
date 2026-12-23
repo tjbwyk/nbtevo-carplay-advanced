@@ -7,3 +7,7 @@
 !/lab.py
 !/test_lab.py
 !/build.json
+!/turns/
+!/turns/*.py
+!/turns/*.md
+!/turns/turns.cmd
