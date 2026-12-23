@@ -3,6 +3,7 @@ import io
 import json
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,6 +11,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rc1
+import arrow
 import snapshot
 import turns
 
@@ -105,6 +107,146 @@ def demo(home, fake):
     rc1.need(s["phase"] == "done" and s["plugin"] == "removed_and_original_functions_confirmed",
              "demo_incomplete")
     return {"mode": "SIMULATION", "connected_to_car": False, "simulation": turns.public(s, True)}
+
+
+class TestArrow(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        mock = patch.object(arrow, "exchange", return_value=b"default default\n")
+        self.device = mock.start()
+        self.addCleanup(mock.stop)
+
+    def call(self, *args):
+        return turns.dispatch(self.home, ["arrow", *args])[0]
+
+    def test_external_install_and_rollback(self):
+        info = self.call("inspect")
+        self.assertEqual(info["next"], "left15")
+        self.device.return_value = b"left15\n"
+        self.assertFalse(self.call("left15", info["ticket"])["display_verified"])
+        self.assertFalse((self.home / "session.json").exists())
+        self.assertEqual(turns.dispatch(self.home, ["status"])[0]["arrow_trial"], "left15")
+        with self.assertRaises(rc1.Stop):
+            turns.dispatch(self.home, ["prepare"])
+        self.device.return_value = b"left15 unknown\n"
+        back = self.call("inspect")
+        self.assertEqual(back["next"], "restore")
+        self.device.return_value = b"default\n"
+        self.assertEqual(self.call("restore", back["ticket"])["trial"], "none")
+        with self.assertRaises(rc1.Stop):
+            self.call("restore", back["ticket"])
+        self.assertEqual(self.device.call_count, 4)
+
+    def test_approval_scope(self):
+        for line in (b"custom default\n", b"default unknown\n", b"left15 left15\n"):
+            self.device.return_value = line
+            self.assertNotIn("ticket", self.call("inspect"))
+        self.device.return_value = b"default default\n"
+        old = self.call("inspect")["ticket"]
+        new = self.call("inspect")["ticket"]
+        with self.assertRaises(rc1.Stop):
+            self.call("left15", old)
+        with self.assertRaises(rc1.Stop):
+            self.call("restore", new)
+        with patch.object(arrow.time, "time", return_value=arrow.read(self.home)["issued"] + 601):
+            with self.assertRaises(rc1.Stop):
+                self.call("left15", new)
+        self.assertEqual(self.device.call_count, 5)
+
+    def test_interruption_or_noise(self):
+        ticket = self.call("inspect")["ticket"]
+        self.device.side_effect = OSError
+        with self.assertRaises(OSError):
+            self.call("left15", ticket)
+        with self.assertRaises(rc1.Stop):
+            self.call("left15", ticket)
+        self.device.side_effect = None
+        self.device.return_value = b"left15 default\n"
+        self.assertNotIn("ticket", self.call("inspect"))
+        self.device.return_value = b"other text\ndefault default\n"
+        with self.assertRaises(rc1.Stop):
+            self.call("inspect")
+
+    def test_busy_or_recovery(self):
+        seed(self.home)
+        s = turns.initial()
+        for phase in ("hold", "review", "apple", "verify"):
+            s["phase"] = phase
+            turns.save(self.home, s)
+            with self.assertRaises(rc1.Stop):
+                self.call("inspect")
+        self.device.assert_not_called()
+        s["phase"] = "kept"
+        turns.save(self.home, s)
+        ticket = self.call("inspect")["ticket"]
+        self.device.return_value = b"left15\n"
+        self.call("left15", ticket)
+        self.device.return_value = b"custom default\n"
+        self.assertNotIn("ticket", self.call("inspect"))
+        self.assertEqual(turns.load(self.home), s)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "shell fixture for Linux CI")
+    def test_fixed_scripts_on_synthetic_tree(self):
+        base = self.home / "mock"
+        chs = base / "clusterhud"
+        for folder in ("carplaymenu", "clusterhud/users", "clusterhud/prefs", "Plugins/CarPlayMenu"):
+            (base / folder).mkdir(parents=True)
+        record = base / "carplaymenu/install_record"
+        record.write_text("version=2.0.0-rc.1\ncluster=\n")
+        (chs / "users/carplay").touch()
+        (chs / "libclusterhud-svc.so").touch()
+        (chs / "version").write_text("0.5.21\n")
+        p = chs / "prefs/hud_box"
+        log = base / "log"
+        def script(action, success=True):
+            body = arrow._SCRIPTS[action]
+            self.assertNotIn("'", body)
+            body = body.replace("/var/opt/hmi/data/rw", '"$PWD/mock"').replace(
+                "/dev/shmem/carplaymenu.log", '"$base/log"').replace("/var/iap/rghook.log", '"$base/hudlog"')
+            self.assertNotIn("/var/", body)
+            proc = subprocess.run(["/bin/sh", "-c", body], cwd=self.home, capture_output=True)
+            self.assertEqual(proc.returncode == 0, success, proc.stderr)
+            return proc.stdout
+        self.assertEqual(script("inspect"), b"default unknown\n")
+        script("left15", False)
+        good = "chs: display 0: drawing area 176 x 126, arrow box (70,20) 100 x 100, polygons\n"
+        log.write_text(good + good.replace("70,20", "9,9"))
+        script("left15", False)
+        log.write_text(good)
+        self.assertEqual(script("inspect"), b"default default\n")
+        self.assertEqual(script("left15"), b"left15\n")
+        self.assertEqual(p.read_bytes(), b"55 20 100\n")
+        script("left15", False)
+        log.unlink()
+        self.assertEqual(script("restore"), b"default\n")
+        self.assertFalse(p.exists())
+        script("restore", False)
+        (base / "Plugins/CarPlayMenu/hud_only").touch()
+        (base / "hudlog").write_text(good)
+        self.assertEqual(script("inspect"), b"default default\n")
+        for value in (b"6wa\n", b"55 20 100\n\n", b"", b"55 20 101\n"):
+            p.write_bytes(value)
+            script("left15", False)
+            script("restore", False)
+            self.assertEqual(p.read_bytes(), value)
+        p.unlink()
+        p.symlink_to(base / "missing")
+        script("left15", False)
+        self.assertFalse((base / "missing").exists())
+        p.unlink()
+        (chs / "users/other").touch()
+        script("left15", False)
+        (chs / "users/other").unlink()
+        record.write_text("version=2.0.0-beta.19\ncluster=chs\n")
+        script("left15", False)
+        record.write_text("version=2.0.0-rc.1\ncluster=kombi\n")
+        script("left15", False)
+        record.write_text("version=2.0.0-rc.1\ncluster=chs\n")
+        (chs / "version").write_text("0.5.17\n")
+        script("left15", False)
+        self.assertFalse(p.exists())
 
 
 class TestTurns(unittest.TestCase):

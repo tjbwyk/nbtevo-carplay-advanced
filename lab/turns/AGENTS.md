@@ -38,6 +38,24 @@ bundle, WSL, product scripts, generic remote shells and other installers are out
   files, logs or the private working directory. Share only the JSON summary.
   Do not publish, push, create a PR or edit the test controls during a session.
 
+## Existing RC.1 installation, optional arrow adjustment only
+
+For a 6WA F20 without HUD already running RC.1, follow the README arrow section
+instead of the installation workflow. External installations may show unprepared.
+Never run prepare, install, new, remove or change session state to enable this.
+Use status, selftest and demo first. After express consent for the parked read,
+run only `./turns.cmd arrow inspect` and report the preference and latest logged
+geometry. Use only a fresh arrow ticket from inspect, never a session ticket.
+Before each write confirm the same parked conditions, no concurrent activity,
+CarPlay disconnected, owner-approved access and explicit approval for that action.
+Only run `./turns.cmd arrow left15 TICKET` if offered for the default geometry,
+or `./turns.cmd arrow restore TICKET` if offered for a verified prior trial.
+The owner alone can use arrow-local in a private console. Never request credentials.
+A write changes the shared service preference persistently until restored.
+Allow a normal service start, never force a reboot. Physical verification requires
+the owner. On failure stop, preserve the journal, do not retry writes or delete
+anything manually. Resolve the trial before an upgrade or uninstall.
+
 ## Phase contract
 
 1. For baseline, apple, google, yield, wake and normal, ask for **each** field from

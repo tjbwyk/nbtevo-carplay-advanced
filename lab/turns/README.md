@@ -4,6 +4,41 @@
 
 **只安装一次，默认保留。** 日常使用时只需连接 iPhone，安装、维修时才用电脑与临时 SSH。[#63](https://github.com/st1ng/nbtevo-carplay-advanced/issues/63) 是使用 1.5.3 的相近 F20 案例。版本匹配也不能证明 RC.1 在本车上的效果。[#122](https://github.com/st1ng/nbtevo-carplay-advanced/issues/122) 报告过 FSC 激活丢失，包括 F 系列。RC.1 有启动失败保护。插件卸载不能恢复丢失的激活码，无法保证无损回滚。
 
+## 已装 RC.1 的 F20 右侧箭头渐暗
+
+只对已经安装 RC.1 的 6WA 无 HUD 车辆使用。可以是直接用上游安装器装的。跳过下面的安装流程，不用 prepare。保留原安装和备份。新的 Windows 工具见[分支 ZIP](https://github.com/tjbwyk/nbtevo-carplay-advanced/archive/refs/heads/lab/6wa-agent.zip)，解压到新目录。在 lab/turns 中用 PowerShell 和原生 Python 3.10+ 操作。
+
+> 给本地 Codex 的指令：我的 F20 无 HUD，已装 RC.1。按 AGENTS.md 做箭头位置检查。先跑 status、selftest、demo，经我确认停车和访问条件后只运行 arrow inspect，报告结果，停在写入前。不要重新安装。
+
+1. 车辆停稳，保持供电，确保没有其他安装、诊断、升级或试验。让 CarPlay 显示过一次转向箭头，结束导航并断开 CarPlay。保持同一辆车、电脑、Windows 账号和已验证的 ENET 连接。需要可用的 Windows OpenSSH 和已信任的主机密钥。仅能通过 Bavarian 客户端登录时，不能假定 OpenSSH 已可用。
+2. 以下前三项只在本机运行。最后一项经车主同意后只读访问车机，只取配置状态和最近一次绘图框类别，不下载原始导航日志。车主亲自在 PowerShell 窗口使用密码提示时，将下文的 `arrow` 换成 `arrow-local`。不把密码交给 Codex。
+
+```powershell
+.\turns.cmd status
+.\turns.cmd selftest
+.\turns.cmd demo
+.\turns.cmd arrow inspect
+```
+
+3. 核对 RC.1、clusterhud 0.5.21、仅 carplay 使用服务。仅当 `preference=default`、`last_logged_box=default`、`next=left15` 同时出现时，才考虑左移。default 代表没有 hud_box 覆盖，日志中的原框为 (70,20) 100×100。日志只反映最后一次记录。自定义值、日志未知、版本不符或没有票据就停下。inspect 在本机保存状态，有效期 10 分钟，每次检查会使上次票据失效。
+4. 单独同意后，将 T 替换为本次 inspect 返回的 12 位 ticket，运行 `.\turns.cmd arrow left15 T`。仅在原文件不存在时新建 `/var/opt/hmi/data/rw/clusterhud/prefs/hud_box`，写入 `55 20 100`。不会修改原车编码、插件、FSC 或 SSH。箭头框也可能包含车道图形，请一并查看。已有覆盖值不替换。
+5. `preference_verified=true` 表示配置回读一致。断开 ENET，让车机自然休眠后再使用。服务下次启动时读配置，不要强制重启。停车对照同一右转指引的箭尖、左转外缘、车道箭头、路名、距离和结束导航后的清除。没有改善或其他图形受影响就恢复。若出现警告遮挡、显示停滞或系统异常，停止使用并先排查。不要驾驶中操作。
+6. **恢复自动布局**。在相同条件下重新运行 `.\turns.cmd arrow inspect`。只有本机记录过成功左移且配置内容仍完全一致，才会返回 `next=restore`。单独确认后，使用新票据运行 `.\turns.cmd arrow restore T`。预期 `preference=default`、`trial=none`。同样等服务自然重启，目视确认恢复。先恢复再升级或卸载。不会自动恢复，保留本机 %LOCALAPPDATA% 下 BMW-6WA-Turns 的 arrow.json。
+7. 非零退出、断连、来源不明或中断时停止，不重试写入。先查本机 status，确认没有进程在操作后另行授权 inspect。文件内容有变或无法证明本机成功写入时，工具拒绝删除，保留状态复核。恢复仅针对本次显示配置。
+
+### 核对与离线复现
+
+参考 [#58](https://github.com/st1ng/nbtevo-carplay-advanced/issues/58#issuecomment-7475035645)、[服务发布说明](https://github.com/st1ng/clusterhud-service/releases/tag/v0.5.21)、[配置解析](https://github.com/st1ng/clusterhud-service/blob/v0.5.21/src/backend/most_hudterm/most.c) 和 [RC.1 绘图代码](https://github.com/st1ng/nbtevo-carplay-advanced/blob/v2.0.0-rc.1/src/rgchsdraw.cpp)。使用服务目录，旧插件同名文件不适用。0.5.21 解析器将首字符 6 视作预设，不能假定 60 等坐标会按数字读取。
+
+在 Linux 开发环境中，CPA 指向 v2.0.0-rc.1 源码目录，CHS 指向 v0.5.21 源码目录。以下测试独立于 Windows selftest，只测 176×126 模拟缓冲区的顶点平移，不能验证仪表遮挡或亮度。
+
+```bash
+g++ -std=c++17 -I"$CPA/src" -I"$CHS/include" arrow_geometry.cpp "$CPA/src/rgchsdraw.cpp" -o /tmp/arrow_geometry
+/tmp/arrow_geometry
+```
+
+预期右转最大 X 从 164 变为 149，14 个转向类型 × 9 级填充 × 2 种车道输入均通过。模拟测试未在 QNX 或实车上运行。
+
 **给 Windows 本地 Codex 的安装指令**
 
 > 按 AGENTS.md 安装并保留 RC.1，用 Apple Maps 和 Google Maps。先检查状态、离线自测和准备。在我确认原车功能、同车、停车、稳定供电、已断开 CarPlay 和临时访问后，依次执行 check、无需 E-Sys 的 snapshot 和 plan，允许预检临时上传文件。遇到异常停下。报告备份类型和风险，单独问我是否正式安装。经确认后安装，进入 kept 就停，保留插件和备份。不要重启、自动卸载或自动升级。

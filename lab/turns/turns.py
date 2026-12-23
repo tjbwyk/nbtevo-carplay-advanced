@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import rc1
 import snapshot
+import arrow
 from rc1 import Stop, need
 
 GROUPS = ("fsc", "certs", "fa", "svt", "coding")
@@ -232,6 +233,14 @@ def drive(home, s, action, run):
 
 def dispatch(home, args):
     verb, *params = args or ["status"]
+    if verb in ("arrow", "arrow-local"):
+        home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with lock(home):
+            if (home / "session.json").exists():
+                phase = load(home)["phase"]
+                need(phase in ("kept", "baseline", "remove", "done"), "arrow_session_busy")
+                need(phase != "remove" or params[:1] != ["left15"], "arrow_restore_only")
+            return arrow.run(home, params, verb == "arrow-local"), 0
     need(verb == "step" or not params, "unexpected_arguments")
     if verb == "updates":
         return rc1.updates(), 0
@@ -239,9 +248,14 @@ def dispatch(home, args):
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     with lock(home):
         session = home / "session.json"
+        trial = arrow.read(home)["trial"]
+        if trial != "none":
+            need(verb in ("report", "status") or
+                 (verb == "step" and len(params) >= 2 and params[1] in ("stop", "keep")),
+                 "inspect_and_resolve_arrow_trial_first")
         if not session.exists():
             if verb in ("report", "status"):
-                return {"phase": "unprepared", "version": rc1.VERSION}, 0
+                return {"phase": "unprepared", "version": rc1.VERSION, "arrow_trial": trial}, 0
             need(verb == "prepare", "prepare_first")
             need(not (home / "release" / "BACKUP").exists(), "existing_backup_without_session")
             rc1.prepare(home)
@@ -261,7 +275,7 @@ def dispatch(home, args):
             archive.write_bytes(session.read_bytes())
             s = initial()
             save(home, s)
-        return public(s, verb == "report"), (2 if s["phase"] == "review" else 0)
+        return dict(public(s, verb == "report"), arrow_trial=trial), (2 if s["phase"] == "review" else 0)
 
 
 def main(args):
@@ -269,6 +283,7 @@ def main(args):
         return subprocess.call([sys.executable, "-I", "-B", str(HERE / "test_turns.py"), *args])
     if args == ["help"]:
         print("status | report | prepare | updates | selftest | demo | step TICKET PHASE [values] | new")
+        print("arrow[-local] inspect | arrow[-local] left15 TICKET | arrow[-local] restore TICKET")
         return 0
     try:
         need(os.name == "nt" and os.getenv("LOCALAPPDATA") and not os.getenv("CI"), "local_windows_only")
