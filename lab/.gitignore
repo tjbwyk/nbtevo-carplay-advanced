@@ -1,0 +1,9 @@
+*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/AGENTS.md
+!/lab.cmd
+!/lab.py
+!/test_lab.py
+!/build.json
