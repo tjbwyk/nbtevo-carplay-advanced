@@ -26,6 +26,12 @@ Separately licensed parts
   Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
   The European street templates use rendered Inter Bold and DejaVu Sans Bold. See tools/ocr/FONT-NOTICES.txt.
 
+* tools/waze6wa/compare108.py adapts the overlapping decimal point test from maximas31's
+  tests/test_wazecard.py at https://github.com/maximas31/nbtevo-carplay-advanced/tree/0d41840964e0100e22e3d857ddea779cf43f9417
+  under PolyForm Noncommercial 1.0.0. The optional comparison reads the external fixtures and reader headers.
+  Their digit templates derive from Inter Bold, Copyright (c) 2016 The Inter Project Authors, SIL OFL 1.1.
+  The external files and templates are not included here.
+
 Not included, not affiliated
 ----------------------------
 * This project is not affiliated with, endorsed by or sponsored by BMW AG, Apple, Harman or any other company named here. BMW, MINI,

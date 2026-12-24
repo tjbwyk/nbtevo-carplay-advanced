@@ -38,7 +38,7 @@ ROADS = ("Teststraat", "Müllerstraße", "België", "Łódź")
 
 def check(path, expected):
     data = path.read_bytes()
-    if path.suffix in (".h", ".hpp", ".cpp", ".inc"):
+    if path.suffix in (".h", ".hpp", ".cpp", ".inc", ".py"):
         data = data.replace(b"\r\n", b"\n")
     sha = hashlib.sha256(data).hexdigest()
     if sha != expected:
@@ -82,10 +82,13 @@ def main():
     parser.add_argument("--rc1", type=Path, default=ROOT / "out/rc1", help="v2.0.0-rc.1 source tree")
     parser.add_argument("--ocr", type=Path, required=True, help="pinned companion src/ or generated EU reader")
     parser.add_argument("--eu", action="store_true", help="require the generated European reader and accented labels")
+    parser.add_argument("--pr108", type=Path, help="also compare the pinned PR 108 reader and fixtures against --eu")
     parser.add_argument("--chs", type=Path, required=True, help="clusterhud-service v0.5.21 root")
     parser.add_argument("--font", type=Path, required=True, help="DejaVuSans-Bold.ttf")
     parser.add_argument("--cxx", default="c++", help="C++ compiler or path to Zig")
     args = parser.parse_args()
+    if args.pr108 and not args.eu:
+        parser.error("--pr108 requires --eu")
     src = args.rc1 / "src"
     for name, digest in RC1.items():
         check(src / name, digest)
@@ -101,6 +104,10 @@ def main():
     compiler = [args.cxx]
     if Path(args.cxx).stem.lower() == "zig":
         compiler.append("c++")
+    if args.pr108:
+        from compare108 import compare, load_cards
+        cards = load_cards(args.pr108, args.font, check)
+        compiler.extend(["-DCOMPARE_PR108", "-I", args.pr108 / "src"])
     subprocess.run([*compiler, "-std=c++11", "-O1", "-DRGHOOK_CHS", "-I", src, "-I", includes,
                     "-I", args.ocr, HERE / "replay.cpp", src / "rgchsdraw.cpp", "-o", exe], check=True)
 
@@ -130,6 +137,8 @@ def main():
     preview(shapes, args.font, out / "preview.png")
     print(f"SIMULATION: {len(rows)} synthetic cards passed, including OCR, 6WA polygons, text and clearing.")
     print("Native priority, freshness, cancellation, display limits and parked session checks passed.")
+    if args.pr108:
+        compare(exe, out, cards, cases, card, args.font)
 
 
 if __name__ == "__main__":

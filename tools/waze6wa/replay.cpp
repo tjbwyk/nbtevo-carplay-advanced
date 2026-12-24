@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// Off-car test harness. Reads synthetic RGB frames from stdin; emits polygons only.
+// Off-car test harness. Reads synthetic RGB frames and emits polygons or reader comparisons.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +10,9 @@
 #include "waze_banner.hpp"
 #include "waze_ipc.h"
 #include "bridge.h"
+#ifdef COMPARE_PR108
+#include "wazecard.h"
+#endif
 
 using namespace waze6wa;
 static_assert(sizeof(cp_waze_state_t) == bytes && CP_WAZE_BASE_SIZE == baseBytes, "unexpected Waze IPC layout");
@@ -168,12 +171,77 @@ static void testPolicy() {
   CHECK(tick(decimal, observation(b, 1700), 1700) == Clear);
 }
 
+#ifdef COMPARE_PR108
+// Only veto contradictory results. PR 108 does not recognize Dashboard and
+// cannot supply a missing EU reading. Never splice fields from two readers.
+static bool conflicts(const Guide &g, const wz::Result &alt) {
+  if (alt.why != wz::kOk)
+    return false;
+  const bool sameHeading = g.angle == alt.angle ||
+                           ((g.angle == 180 || g.angle == -180) && (alt.angle == 180 || alt.angle == -180));
+  return g.type != unsigned(alt.type) || !sameHeading || g.dist != alt.dist_m || g.units != unsigned(alt.units);
+}
+
+// The two readers take different pixel formats. Compare the same input pixels,
+// after decoding the EU result into the iAP2 types used by the RC.1 renderer.
+static void compareReaders(unsigned w, unsigned h, const cp::waze::FrameView &frame) {
+  static Byte bgrx[1440 * 540 * 4];
+  for (unsigned i = 0; i < w * h; ++i) {
+    bgrx[4 * i] = pixels[3 * i + 2];
+    bgrx[4 * i + 1] = pixels[3 * i + 1];
+    bgrx[4 * i + 2] = pixels[3 * i];
+    bgrx[4 * i + 3] = 255;
+  }
+  wz::Pic pic = {bgrx, int(w), int(h), int(w * 4), 0, 0, 0, 0};
+  Replay replay(500);
+  for (unsigned t : {1000u, 1400u}) {
+    auto record = observation(cp::waze::parseFrame(frame), t);
+    Guide g = {};
+    const bool valid = decode(reinterpret_cast<const Byte *>(&record), bytes, t, g);
+    wz::Result alt = {};
+    wz::read(pic, alt);
+    if (valid && conflicts(g, alt))
+      record.valid = 0;
+    Action result = tick(replay, record, t);
+    if (t == 1000) {
+      CHECK(result == Idle);
+      continue;
+    }
+    if (valid)
+      printf("%u %d %u %u", g.type, g.angle, g.dist, g.units);
+    else
+      printf("-");
+    if (alt.why == wz::kOk)
+      printf("|%d %d %u %d", alt.type, alt.angle, alt.dist_m, alt.units);
+    else
+      printf("|-");
+    puts(result == Draw ? "|draw" : "|skip");
+    if (result == Draw) {
+      // Even if the arrow is unchanged, a new distance disagreement must
+      // remove an already visible turn instead of keeping it until timeout.
+      alt.why = wz::kOk;
+      alt.type = g.type;
+      alt.angle = g.angle;
+      alt.units = g.units;
+      alt.dist_m = g.dist + 100;
+      record.ts_ms = 1800;
+      if (conflicts(g, alt))
+        record.valid = 0;
+      CHECK(tick(replay, record, 1800) == Clear);
+    }
+  }
+}
+#endif
+
 // One RGB frame per test, with two independently parsed samples and a blank frame.
-int main() {
+int main(int argc, char **argv) {
 #ifdef _WIN32
   _setmode(_fileno(stdin), _O_BINARY);
 #endif
   testPolicy();
+#ifdef COMPARE_PR108
+  bool compare = argc == 2 && !strcmp(argv[1], "--compare");
+#endif
   unsigned w, layout, direction, metres, road;
   unsigned cases = 0;
   const char *names[] = {"Teststraat", "Müllerstraße", "België", "Łódź"};
@@ -183,6 +251,13 @@ int main() {
     const unsigned h = w * 3 / 8, size = 3 * w * h;
     CHECK(fread(pixels, 1, size, stdin) == size);
     cp::waze::FrameView frame(pixels, w, h, 3 * w, cp::waze::FMT_RGB);
+#ifdef COMPARE_PR108
+    if (compare) {
+      compareReaders(w, h, frame);
+      ++cases;
+      continue;
+    }
+#endif
     Replay replay(500);
     cp::waze::WazeTracker tracker(2, 4000);
     for (unsigned t : {1000u, 1400u}) {

@@ -49,6 +49,56 @@ The 16 basic cases combine two widths (1280 and 1440), full screen or Dashboard,
 left or right and 250 m or 7.2 km. The European run covers those same cases plus
 Müllerstraße, België and Łódź in both layouts and resolutions.
 
+### Compare the two Waze readers
+
+The optional [comparison](../tools/waze6wa/compare108.py) runs the European
+[ftojke RC7](https://github.com/ftojke/BMW-iDrive6-CarPlay-HUD/releases/tag/v0.9.2-rc7)
+derivative and [maximas31's PR 108](https://github.com/st1ng/nbtevo-carplay-advanced/pull/108)
+on identical pixels. Prepare the European replay above first. Fetch the reviewed
+revision into an empty directory under `out/`. This test imports the PR's synthetic
+card generator and compiles its two OCR headers after checking their digests.
+It does not build the PR's screen capture code, hooks or installer.
+
+```sh
+git fetch --no-tags https://github.com/maximas31/nbtevo-carplay-advanced.git 0d41840964e0100e22e3d857ddea779cf43f9417
+mkdir -p out/pr108
+git archive 0d41840964e0100e22e3d857ddea779cf43f9417 \
+    src/wazecard.h src/wazeglyphs.h tests/test_wazecard.py | tar -x -C out/pr108
+python3 tools/waze6wa/replay.py --eu --ocr out/ocr --chs "$CHS" --font "$DEJAVU" --pr108 out/pr108
+```
+
+In this mode, the second reader can veto a conflicting maneuver, angle,
+distance or unit. A conflict clears a visible turn and resets confirmation.
+An absent second reading leaves the EU result alone, which preserves Dashboard.
+An absent EU reading always leaves the area blank. Only the comparison uses
+this rule. The parked trial and the normal desktop replay are unchanged.
+
+The CSV in `out/waze6wa/comparison.csv` records maneuver type, signed angle,
+metres and unit code for each input. A dash means no reading. The last column
+shows which EU results reached the simulated renderer. Street text is checked
+separately by the existing EU replay because PR 108 does not supply it.
+
+On 2026-12-24 the pinned comparison gave these counts (exact / no result /
+wrong). For the three negative cases, no result is the expected outcome.
+
+| Synthetic group | EU | PR 108 | EU with conflict check |
+| --- | --- | --- | --- |
+| Full screen | 14 / 0 / 0 | 14 / 0 / 0 | 14 / 0 / 0 |
+| Dashboard | 14 / 0 / 0 | 0 / 14 / 0 | 14 / 0 / 0 |
+| Turn shapes, day and night backgrounds | 16 / 0 / 0 | 16 / 0 / 0 | 16 / 0 / 0 |
+| Roundabouts | 0 / 0 / 18 | 12 / 0 / 6 | 0 / 18 / 0 |
+| Decimal kilometres | 2 / 1 / 0 | 3 / 0 / 0 | 2 / 1 / 0 |
+| Blank or incomplete cards | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
+
+Keep the EU reader for Dashboard and street names. On these six ring shapes
+at 50, 170 and 250 m, EU missed the ring and reported other maneuvers.
+PR 108 got the exit directions but read every 170 m label as 270 m with this
+font. Only PR 108 read the overlapping decimal point in 7.2 km. The conflict
+check trades all 18 erroneous ring readings for silence. It cannot catch
+shared errors or guarantee fresh input. These repeated drawings do not measure
+real-world accuracy. Test ring classification and digit spacing separately
+before considering a live reader change.
+
 ### Timing and remaining integration work
 
 The [replay policy](../tools/waze6wa/bridge.h) requires two distinct observations
