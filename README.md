@@ -1,5 +1,9 @@
 # nbtevo-carplay-advanced
 
+> **Waze development for BMW 6WA without HUD** · [Run the RC.1 desktop replay](docs/WAZE_6WA.md#rc1-desktop-replay).
+> The parked trial uses the older 1.5.3 MOST sender and requires a clean unit.
+> If CarPlay Advanced is installed, keep it in place and use only the offline replay.
+
 Apple CarPlay add-ons for the BMW / MINI **NBT Evo** head unit (iDrive 5 and iDrive 6): a **CarPlay Advanced Settings** menu in
 Media/Radio, and the iPhone's **turn-by-turn directions in the cluster and the head-up display**.
 
@@ -13,7 +17,7 @@ it touches.
 
 ## What it does
 
-> **Fork experiment** — [Parked Waze trial for a BMW 6WA cluster without a HUD](docs/WAZE_6WA.md). Use the Windows (WSL) launcher for the parked trial. The regular installer below changes startup.
+> [Legacy parked trial on a clean unit](docs/WAZE_6WA.md#prepare-on-windows). The regular installer below changes startup.
 
 ### On iDrive 5: the CarPlay Advanced Settings menu
 

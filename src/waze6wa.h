@@ -174,6 +174,7 @@ inline bool decode(const Byte *b, unsigned size, Time now, Guide &out) {
   return true;
 }
 
+#ifndef HUD_WAZE_DECODE_ONLY  // host tests use the same decoder without the QNX session and file helpers
 #ifndef HUD_WAZE_DIR
 #define HUD_WAZE_DIR "/dev/shmem/"
 #endif
@@ -222,4 +223,5 @@ inline bool choose(bool enabled, Guide &g, bool &wasWaze) {
   // Immediately drop the last OCR frame, bypass the native route-gap hold.
   return previous ? false : got;
 }
+#endif
 }  // namespace waze6wa

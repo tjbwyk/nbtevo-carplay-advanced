@@ -1,4 +1,73 @@
-# Parked Waze trial on a BMW 6WA cluster
+# Waze development on a BMW 6WA cluster
+
+| Path | Input and output | Where to run |
+| --- | --- | --- |
+| [RC.1 desktop replay](#rc1-desktop-replay) | Synthetic cards, the shared v1 decoder and RC.1 clusterhud polygons | Computer only. Keep the existing installation in place. |
+| [Legacy parked trial](#legacy-parked-trial) | European reader and the 1.5.3 direct MOST sender | Clean unit only. Incompatible with an installed CarPlay Advanced plugin. |
+
+## RC.1 desktop replay
+
+The [replay](../tools/waze6wa/replay.py) for the F20 6WA without HUD shares
+[synthetic inputs](../tests/test_waze_replay.py) and the [actual record decoder](../src/waze6wa.h)
+with the parked trial. Both paths use the same direction, metric and UTF-8 validation.
+The host build excludes the QNX helpers. No capture, SSH, plugin installation or bus traffic occurs.
+
+### Reproduce on Linux
+
+Use Python 3, Pillow 13.0.0 and a C++11 compiler. Set `SRC` to the unmodified
+[RC7 companion source directory](https://github.com/ftojke/BMW-iDrive6-CarPlay-HUD/tree/c803d18c03e77c09e36f431811e6d553e2958c1e/src)
+and `CHS` to the root of [clusterhud-service v0.5.21](https://github.com/st1ng/clusterhud-service/tree/a6d981583e57cee558a0fb5e39ec9899650bedac).
+Only `include/clusterhud.h` is used from CHS. Set `FONT` to
+[DejaVu Sans Bold from Matplotlib v3.10.0](https://raw.githubusercontent.com/matplotlib/matplotlib/v3.10.0/lib/matplotlib/mpl-data/fonts/ttf/DejaVuSans-Bold.ttf)
+for the original 16 cards.
+
+Run from the repository root with the upstream RC.1 commit available locally.
+If needed, fetch it with `git fetch https://github.com/st1ng/nbtevo-carplay-advanced.git tag v2.0.0-rc.1`.
+The runner verifies the renderer sources, reader headers and font by SHA-256.
+
+```sh
+mkdir -p out/rc1
+git archive 3351152ff998bb1462a4e81aaaca3c0340f02262 \
+    src/rgchsdraw.cpp src/rgchsdraw.h src/rgview.h src/hudshapes.h src/hudglyphs.h src/textfit.h \
+    | tar -x -C out/rc1
+python3 tools/waze6wa/replay.py --ocr "$SRC" --chs "$CHS" --font "$FONT"
+```
+
+For the European profile, [generate the reader](../tools/ocr/README.md#reproduce-the-build)
+with the specified Inter and DejaVu files in that order. Use the same `DEJAVU` as the generator.
+The reference run uses Debian fonts-dejavu-core 2.37-8, fonttools 4.69.1 and Zig 0.14.1
+(`--cxx zig` instead of the default `c++`). This profile adds 12 accented street cases.
+
+```sh
+python3 tools/waze6wa/replay.py --eu --ocr out/ocr --chs "$CHS" --font "$DEJAVU"
+```
+
+Each run writes `out/waze6wa/polygons.txt` and `out/waze6wa/preview.png`.
+The preview uses actual arrow polygons and illustrative text placement. The tests
+check direction, distance, unit, road, clipping and clearing on a simulated 126×77 area.
+The 16 basic cases combine two widths (1280 and 1440), full screen or Dashboard,
+left or right and 250 m or 7.2 km. The European run covers those same cases plus
+Müllerstraße, België and Łódź in both layouts and resolutions.
+
+### Timing and remaining integration work
+
+The [replay policy](../tools/waze6wa/bridge.h) requires two distinct observations
+within 2.2 seconds to agree on maneuver, exit, distance and unit. A changing road
+stays hidden until confirmed. A blank frame clears the turn. Simulated native
+guidance or warnings take priority. Losing parked status, CarPlay or the selected
+cluster ends the session, as does reaching 90 seconds. Time advances on test ticks.
+
+The [test](../tools/waze6wa/replay.cpp) also checks that RC7's tracker can retain a turn
+across a blank frame. The old IPC timestamp measures the last write. For the replay
+we pass the observation itself with its capture time. A live producer still needs
+to distinguish fresh observations from held or repeated output.
+
+The [RC.1 add-on ABI](https://github.com/st1ng/nbtevo-carplay-advanced/blob/3351152ff998bb1462a4e81aaaca3c0340f02262/src/cpa_addon.h)
+offers bitmap output and lacks the area query and polygon drawing calls needed here.
+The next bench test needs to verify display ownership, release and clearing against
+a simulated cluster service. Real images, timing and physical arbitration remain unverified.
+
+## Legacy parked trial
 
 Experimental. Target hardware is an F-series BMW with **NBT Evo iDrive 6**, native CarPlay and a MOST 6WA instrument
 cluster. No windscreen HUD is needed. The trial is for a parked car only. Do not rely on OCR for driving.
